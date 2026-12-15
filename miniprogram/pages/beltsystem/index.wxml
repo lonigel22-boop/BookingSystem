@@ -1,46 +1,68 @@
 <view class="container">
+  <!-- ① 连接状态 + 三步就绪状态合并成一行 -->
   <view class="status-bar">
     <view class="status-dot {{connected ? 'dot-green' : 'dot-red'}}"></view>
-    <text class="status-text">{{connected ? '已连接 KSST_Belt' : '未连接'}}</text>
+    <text class="status-text">{{connected ? '已连接' : '未连接'}}</text>
+    <view class="mini-steps">
+      <text class="mini-step {{phase >= 1 ? 'mini-on' : ''}} {{phase == 1 ? 'mini-now' : ''}}">1连接</text>
+      <text class="mini-step {{phase >= 2 ? 'mini-on' : ''}} {{phase == 2 ? 'mini-now' : ''}}">2归零</text>
+      <text class="mini-step {{phase >= 3 ? 'mini-on' : ''}} {{phase == 3 ? 'mini-now' : ''}}">3就绪</text>
+    </view>
     <button class="btn-mini" bindtap="initBLE" wx:if="{{!connected}}">连接腰带</button>
     <button class="btn-mini btn-gray" bindtap="disconnect" wx:if="{{connected}}">断开</button>
   </view>
 
-  <view class="force-panel">
-    <text class="force-number">{{currentForce}}</text>
-    <text class="force-unit">{{unit}}</text>
-    <text class="force-label">
-      {{unit == 'kg' ? '点「开始记录」冻结基线 · kg=(R−R0)/b' : '未收到系数 b · 原始计数直出'}}
-    </text>
+  <!-- 扫描诊断：自动认不出腰带时列出附近设备，可手动点选连接 -->
+  <view class="nearby" wx:if="{{nearby.length || scanMsg}}">
+    <text class="nearby-msg">{{scanMsg || '附近蓝牙设备（点名字可手动连接）'}}</text>
+    <view wx:for="{{nearby}}" wx:key="deviceId" class="nearby-item"
+          data-id="{{item.deviceId}}" bindtap="connectDevice">
+      <text class="nearby-name">{{item.name}}</text>
+      <text class="nearby-rssi">{{item.rssi}} dBm · 点此连接 ›</text>
+    </view>
   </view>
 
-  <view class="ctrl-row">
-    <button class="btn {{recording ? 'btn-red' : 'btn-primary'}}" bindtap="toggleRecord">
-      {{recording ? '停止记录' : '开始记录'}}
-    </button>
-    <button class="btn btn-outline" bindtap="exportExcel">导出 Excel</button>
-    <button class="btn btn-outline" bindtap="clearData">清空</button>
+  <!-- 初始化：两次清零 -->
+  <view class="init-card">
+    <view class="card-title">腰带初始化</view>
+    <view class="init-ctrl">
+      <button class="btn {{phase >= 2 ? 'btn-outline' : 'btn-primary'}}"
+              disabled="{{phase < 1 || phase >= 3}}" bindtap="tareZero">① 归零</button>
+      <button class="btn {{phase >= 3 ? 'btn-outline' : 'btn-primary'}}"
+              disabled="{{phase < 2 || phase >= 3}}" bindtap="beltReady">② 就绪</button>
+      <button class="btn btn-gray" bindtap="reinit">重新初始化</button>
+    </view>
   </view>
 
-  <view class="stat-row">
-    <text>点数 {{pointCount}}</text>
-    <text>峰值 {{peak}}</text>
-    <text>均值 {{average}}</text>
-    <text>采样 1s</text>
-  </view>
-
-  <view class="calib-row">
-    <text>本次基线 R0：{{baseline}}</text>
-    <text>系数 b：{{slope}} counts/kg</text>
+  <!-- ⑤ 实时读数 / 时长：两个独立格子，时长格右对齐不随读数跳动 -->
+  <view class="force-panel compact">
+    <view class="force-cell">
+      <view class="force-inline">
+        <text class="force-number small">{{currentForce}}</text>
+        <text class="force-unit">{{unit}}</text>
+      </view>
+    </view>
+    <view class="force-cell stat-cell">
+      <text class="stat-time">时长 {{recSec}}s</text>
+    </view>
   </view>
 
   <view class="chart-wrapper">
-    <view class="chart-header">
-      <text class="chart-title">{{unit == 'kg' ? '力 - 时间曲线' : '原始计数 - 时间曲线'}}</text>
-      <text class="chart-sub">{{followHint}}</text>
+    <!-- X 轴视窗跨度：1s 最放大 / 60s 最缩；窗内每个点都逐点落笔 -->
+    <view class="zoom-row">
+      <text class="zoom-label">X 轴</text>
+      <view wx:for="{{zoomOptions}}" wx:key="*this"
+            class="zoom-btn {{spanSec == item ? 'zoom-on' : ''}}"
+            data-s="{{item}}" bindtap="onZoomTap">{{item}}s</view>
     </view>
 
-    <!-- ★ 固定 Y 轴列 + 可滚动曲线区，横排 -->
+    <view class="chart-legend">
+      <text class="lg lg-pass">━ 标准</text>
+      <text class="lg lg-warn">━ 待改进</text>
+      <text class="lg lg-bad">━ 不标准</text>
+      <text class="lg lg-none">━ 未判定</text>
+    </view>
+
     <view class="chart-body">
       <view class="y-axis">
         <text class="y-hi">{{yHi}}</text>
@@ -48,28 +70,130 @@
         <text class="y-lo">{{yLo}}</text>
       </view>
 
-      <scroll-view
-        id="chartScroll"
-        class="chart-scroll"
-        scroll-x
-        scroll-left="{{scrollLeft}}"
-        scroll-with-animation
-        bindscroll="onChartScroll">
+      <scroll-view id="chartScroll" class="chart-scroll">
         <view class="chart-inner" style="width: {{canvasW}}px;">
           <canvas
             type="2d"
             id="forceCanvas"
             class="chart"
-            style="width: {{canvasW}}px;"></canvas>
+            style="width: {{canvasW}}px;"
+            bindtouchstart="onChartTouchStart"
+            bindtouchmove="onChartTouchMove"
+            bindtouchend="onChartTouchEnd"
+            bindtouchcancel="onChartTouchEnd"></canvas>
         </view>
       </scroll-view>
     </view>
 
     <view class="chart-footer">
-      <text>X：时间(s) 固定 5s/格 · 4px/s 恒定 · Y：{{unit == 'kg' ? '力值(kg)' : '原始计数 R'}}（左列固定）</text>
-      <text class="jump" bindtap="jumpToLatest">跳到最新 ›</text>
+      <text>X：{{spanSec}}s 视窗 · Y：[-1, 峰值] · 窗内逐点绘制</text>
+      <view class="pan-row">
+        <text class="jump" data-d="-1" bindtap="onPanTap">◀</text>
+        <text class="jump" bindtap="jumpToLatest">跳到最新 ›</text>
+        <text class="jump" data-d="1" bindtap="onPanTap">▶</text>
+      </view>
     </view>
   </view>
 
-  <view class="tip"><text>新 10kg 件 · b≈366080 · 上电即测无需预热 · 满量程勿超 10kg</text></view>
+  <!-- ③ 选择模式 -->
+  <view class="card {{phase < 3 ? 'card-locked' : ''}}">
+    <view class="card-title">选择模式</view>
+
+    <!-- 外层 cell 用整数 50% + padding 产生间距：不用 flex gap + calc，避免模拟器只排一列 -->
+    <view class="mode-grid">
+      <view wx:for="{{modes}}" wx:key="key" class="mode-cell"
+            data-i="{{index}}" bindtap="onModeTap">
+        <view class="mode-card {{modeIdx == index ? 'mode-on' : ''}} {{item.judge ? '' : 'mode-free'}}">
+          <view class="mode-top">
+            <text class="mode-name">{{item.label}}</text>
+            <text class="mode-tag">{{item.judge ? '判定' : '只看曲线'}}</text>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <!-- 分段日志：切换模式被记下来了，导出时按 seg_id 自动分组 -->
+    <view class="seg-log" wx:if="{{segLogText}}">
+      <text class="seg-log-title">本次分段（自动写进 CSV）</text>
+      <text class="seg-log-body">{{segLogText}}</text>
+      <text class="seg-log-tip" wx:if="{{recording && sampleMode}}">采样中直接点别的模式卡片 → 立刻开新段，不中断、不清空</text>
+      <text class="seg-log-tip" wx:else>每行自带 mode / seg_id / seg_start_ms，上传后按这两列分组即可，不用手动拆表</text>
+    </view>
+  </view>
+
+  <!-- ④ 受试者 / 控制按钮 -->
+  <view class="card {{phase < 3 ? 'card-locked' : ''}}">
+    <view class="form-row">
+      <view class="form-item">
+        <text class="form-label">受试者</text>
+        <input class="form-input" value="{{subject}}" bindinput="onSubject" placeholder="S1" />
+      </view>
+      <view class="form-item">
+        <text class="form-label">第几次</text>
+        <input class="form-input" type="number" value="{{trial}}" bindinput="onTrial" placeholder="1" />
+      </view>
+    </view>
+
+    <view class="ctrl-row">
+      <button class="btn btn-red" wx:if="{{recording}}" bindtap="toggleRecord">停止记录</button>
+      <button class="btn btn-primary" bindtap="finishTrial">{{judgeOn ? '结束并出结果' : '结束本段'}}</button>
+      <button class="btn btn-outline" bindtap="exportExcel">导出 CSV</button>
+    </view>
+    <view class="ctrl-row">
+      <button class="btn btn-outline" bindtap="toggleCalib">{{calibrating ? '完成校准' : '个体校准(可选)'}}</button>
+      <button class="btn btn-outline" bindtap="clearData">清空本段</button>
+      <button class="btn btn-gray" bindtap="clearBaseline">清除基准</button>
+    </view>
+    <view class="preview-hint" wx:if="{{previewHint}}">{{previewHint}}</view>
+    <view class="baseline-info" wx:if="{{baselineInfo}}">{{baselineInfo}}</view>
+  </view>
+
+  <!-- 判定结果（仅监测模式） -->
+  <view class="verdict-card {{verdictClass}}" wx:if="{{verdictTitle && judgeOn}}">
+    <text class="verdict-title">{{verdictTitle}}</text>
+    <text class="verdict-detail">{{verdictDetail}}</text>
+    <text class="verdict-foot">阈值已按 24 段真机波形实测定标（节奏改为 2 秒观察 / 1 秒确认滑窗）；单人样本，建议补录不同学生后再作晋级判据</text>
+  </view>
+
+  <!-- 逐段染色结果 -->
+  <view class="seg-card" wx:if="{{judged && judgeOn}}">
+    <view class="seg-head">
+      <text class="seg-title">逐段判定</text>
+      <text class="seg-sum">{{segSummary}}</text>
+    </view>
+    <view class="seg-legend">
+      <text class="lg lg-pass">● 标准</text>
+      <text class="lg lg-warn">● 待改进</text>
+      <text class="lg lg-bad">● 不标准</text>
+      <text class="lg lg-none">● 未判定</text>
+    </view>
+    <view wx:if="{{segList.length == 0}}" class="seg-empty">全部段落都符合本关要求 ✅</view>
+    <view wx:for="{{segList}}" wx:key="index"
+          class="seg-item seg-{{item.color}}"
+          data-t="{{item.t0}}" bindtap="onSegTap">
+      <view class="seg-dot"></view>
+      <view class="seg-body">
+        <text class="seg-label">{{item.label}}</text>
+        <text class="seg-why">{{item.why}}</text>
+      </view>
+      <text class="seg-go">定位 ›</text>
+    </view>
+    <text class="seg-foot" wx:if="{{segList.length}}">点条目可把曲线滚到该段 · 红/橙段在曲线上已同步标出</text>
+  </view>
+
+  <!-- 急吸急呼档位弹窗：选完才开录/切段，档位写入 CSV target_hz 列 -->
+  <view class="modal-mask" wx:if="{{freqModal}}" bindtap="onFreqCancel">
+    <view class="modal-box" catchtap="onFreqNoop">
+      <text class="modal-title">急吸急呼 · 选择目标节奏</text>
+      <text class="modal-sub">{{freqSwitching ? '将为采样开一个新段' : '选完立即开始记录'}} · 档位会写进导出的表，也用于判定节奏是否达标</text>
+      <view class="freq-list">
+        <view wx:for="{{freqOptions}}" wx:key="*this"
+              class="freq-item" data-hz="{{item}}" bindtap="onFreqChoose">
+          <text class="freq-main">1 秒 {{item}} 次</text>
+          <text class="freq-sub">目标 {{item}} 次/秒 · {{item == 5 ? '极限档' : (item >= 4 ? '较快' : '常用')}}</text>
+        </view>
+      </view>
+      <button class="btn btn-gray modal-cancel" bindtap="onFreqCancel">取消（不开始）</button>
+    </view>
+  </view>
 </view>
