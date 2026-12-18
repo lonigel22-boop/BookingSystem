@@ -247,10 +247,16 @@ const TH = {
   freqWinMinDt:   3,             // 窗内至少 3 个间隔才计入有效窗
   freqWinPassFrac: 0.70,
 
-  /* 急吸缓呼起始 U 型凹（急吸正向标志）：全部相对自身 ref */
+  /* 急吸缓呼起始 U 型凹：胸式急吸那一瞬腹部先往里收、力位掉到零线以下，再猛鼓起。
+     ★ v33 老师更正：这是【急吸成立的正向标志，且是必需条件】，不是错误。
+       旧版逐段染色里 detectNeg 把它当「耸肩/胸式吸」判 err_A/染红，
+       v30 的 turns、v32 的 dip bounce 又把它当「掉下来又上去」标黄 —— 口径全反了。
+     凹深/回升全相对自身 ref（不锁 kg），凹宽 ≤900ms 是突发动作的形态尺度。
+     单周期口径实测：急缓 3 段 0.15/0.16/0.19ref，缓缓/缓急/负样本 0.00~0.03。 */
   notchMinN:      0.06,
   notchMaxMs:     900,
   notchRiseMinN:  0.60,
+  notchExemptPadMs: 100,
 
   /* 歌唱状态「平稳平台 → 突发塌陷」单次错误事件（只在 sing 启用） */
   collapseDropN:   0.80,
@@ -275,6 +281,69 @@ const TH = {
 
   /* 整段一致性：中位数代表整段趋势，逐周期硬判只用于染色，不再否决整段 */
   minPassFrac:    0.50,
+
+  /* ★ v29 单周期「乱动」判据：一次呼吸只允许一组吸/呼，反复鼓收不是一次呼吸。
+     用 findTurns(det, 相对自身 ref 的迟滞) 数方向反转，纯趋势量、不锁 kg / ms。
+     24 段真机样本：9 段单周期标准动作 turns 1~12 / peaks 1~6；
+     7 类合成乱动 turns 32~1112 / peaks 16~556，阈值留 1.5 倍以上余量。
+     实测 9/9 标准零误伤、21/21 乱动全命中。 */
+  oneShotTurnsMax: 18,
+  oneShotPeaksMax: 8,
+
+  /* ★ v30 单周期「2 秒观察 / 1 秒确认」滑窗分级（老师提案 + 24 段真机实测）。
+     旧版关末用整段(最长 150s)全局主峰切两段 + 趋势中位数，局部偏差被整段稀释，
+     所以「很不标准也只是标黄、想标黄都很难」。改为每 1 秒步进、用最近 2 秒数据
+     判定其中较早的 1 秒；窗口短，局部趋势破坏不会被长段平均掉。
+     ★ 判据只用【迟滞方向反转数 turns】，不设任何「期望方向」：
+       hyst 相对整段自身 ref，属无量纲趋势量，不锁 kg / ms / 绝对斜率。
+       试过「主峰前该升、主峰后该降」的期望方向回撤(backN)，以及回撤/窗内幅值：
+       前者对「第二周期上升段」会误判（模拟 0.15Hz 正弦 8s 被染 25% 红），
+       后者把缓呼段的噪声级回撤放大成「整段逆行」（标准段误染 28% 红）。
+       只用 turns 反而最干净，也不再假设「整段只有一次吸呼」，更贴合只看趋势的口径。
+     实测：标准段 9 段 220 窗 turns p95=1 / max=2；7 类乱动确认窗 3~13。
+       定标结果：标准段误伤 0.6%（橙）、红窗 0 个；7 类不标准覆盖 71.8%（红 64.1%）；
+       模拟理想正弦零误伤。 */
+  slideObsMs:         2000,
+  slideStepMs:        1000,
+  slideWarnTurns:     2,
+  slideBadTurns:      3,
+
+  /* ★ v32「掉下来又上去」局部松/抖（老师口径：缓呼过程掉一下又回去明显是松了或抖了）。
+     v30/v31 的滑窗只用 120ms 平滑通道上的 turns，局部 V 型下冲被平滑削掉大半：
+     实测在缓呼沿注入 300ms / 0.35~0.6ref 下冲，命中窗 turns 仍 0~1、全绿。
+     补一条短平滑(30ms)通道上的【局部回升量 bounce】：
+       对每个点取前/后 slideDipWinMs 内的局部最高(谷→回升)或最低(峰→回落)，
+       bounce = min(前高,后高)-谷  或  峰-max(前低,后低)，取全窗最大 / 整段自身 ref。
+     正常缓呼沿在 400ms 内单调下降、没有回升 → bounce≈0；
+     「掉下来又上去 / 抖一下」必然产生回升或回落 → 抓到。
+     全相对自身 ref，不锁 kg / 绝对斜率；400ms 是突发动作的物理形态尺度，
+     与 v20 塌陷检测一致。
+     实测：9 段标准动作 229 个确认窗 bounce 中位 0.039 / p95 0.167 / p99 0.491；
+       注入 250~300ms、0.35~0.6ref 下冲/上凸的事件窗 bounce 0.215~0.636。
+     定标：≥slideDipWarnN 标橙、≥slideDipBadN 标红。 */
+  slideDipWinMs:      400,
+  slideDipWarnN:      0.20,
+  slideDipBadN:       0.45,
+  slideVerdictBadFrac: 0.20,   // 红窗比例 >20% → 整段判 err_B
+
+  /* ★ v31「动作已经没做了，判定还在继续」标红（老师口径）。
+     缓吸缓呼常是「先放松了、再过几秒才点结束」，这段力已掉完且不动，
+     旧版被当成正常趋势算进整段判定，所以判定怪怪的、也一直显示绿。
+     全相对自身 ref 的无量纲量，不锁 kg / ms / 绝对斜率：
+       act   1 秒块内平滑通道峰谷差 / ref（放松段≈0.00，正常缓呼末段 0.08~0.16）
+       flat  「力掉完了」：块内均值接近起始放松基线(|f|<idleBaseN×ref)，
+              或接近本遍最低位((f-lo)/span<idleLoPosN)；两者取或。
+              实测吸后高位停顿 f≈0.8~1.1ref 且 pos≈0.8~0.95，两条都不满足 → 不误判。
+       hadAct 该块【之前】是否出现过显著活动块(act≥idleHadActN)，
+              用来挡住「吸相起点还没开始动」和「重置后重新开始」的静息段；
+              用前缀活动而非全局主峰，「重新做动作」时前面的放松段仍能被标红。
+     命中即染红，但【不计入动作判定 / 不升级 verdict】：做完动作后放松几秒
+     不是动作做错，只是「这里没在做动作」，动作段的判定不该被尾段污染。 */
+  idleBlockMs:      1000,
+  idleActN:         0.05,
+  idleBaseN:        0.30,
+  idleLoPosN:       0.10,
+  idleHadActN:      0.20,
 
   /* 负坑（胸式吸）：深度相对自身 ref；70~800ms 是胸式下冲的物理形态尺度，
      与个体力量/爆发力无关；回看窗口按 0.35×周期相对约束。 */
@@ -496,7 +565,12 @@ function detectNeg(raw, t0, t1, ampRef, th) {
 /* v17：除急吸急呼外，全部是「一次吸+一次呼 / 一次错误动作」的单次周期；
    急吸急呼才是十几秒内不停重复的多周期动作。切分方式必须按模式分流。 */
 const ONE_SHOT = { slow_slow: 1, fast_slow: 1, slow_fast: 1, sing: 1 }
-const MARK_RANK = { '': 0, warn: 1, bad: 2 }
+/* v28：补回 pass 等级。原来 pass 不在表里 → rankMark('pass')===0，
+   与「未判定」'' 同级；finishTrial 的只升不降写回条件
+   rankMark(c) > rankMark(f.mark) 就恒为 false，判定结果一个字节都写不进帧。
+   单周期档（缓缓/急缓/缓急）标准段全是 pass，曲线永远停在未判定墨绿灰；
+   急吸急呼档靠 warn/bad 能染上色，才显得只有它判定正常。 */
+const MARK_RANK = { '': 0, pass: 0.5, warn: 1, bad: 2 }
 function rankMark(c) { return MARK_RANK[c] || 0 }
 /* 只升不降：已标黄/红的帧不许被后续窗口抹绿 */
 function lockMark(oldC, newC) { return rankMark(newC) > rankMark(oldC) ? newC : oldC }
@@ -578,6 +652,187 @@ function detectExhaleCollapse(det, inh, exh, hz, th) {
   }
 }
 
+/* ★ v31「动作已结束 / 放松」独立检测通道（纯函数，关末与录制期共用）。
+   逐 1 秒块判「力已掉完 + 不再动 + 之前确实做过动作」，命中块整块标红。
+   actRefHint：录制期传入本遍已观测到的最大 1s 活动(kg)，防止动作段滑出
+   最近 10s 窗后 ref 被放松段的噪声拉小、比值失真；关末传 0 用整段自身。
+   hadActHint：录制期传入「本遍是否做过动作」，动作滑出 10s 窗后仍能继续标红放松段；
+   返回的 sawAct 供调用方累积，startTrial 重置即「重置后重新开始」。
+   absOffset：录制期传观察窗起点在本遍 _frames 中的绝对帧号，让 1s 块按绝对帧号对齐，
+   窗口滑动时块边界不漂移；关末传 0。
+   b0Hint：录制期传本遍起始放松基线(kg)，避免观察窗滑动后「窗内前 3% 中位」漂到
+   动作段、把放松段的力位偏移放大；关末传 null 用段内起始基线（同一口径）。
+   调用方一律 rankMark 只升不降写回；重新做动作时活动恢复，后续块自然不再命中，
+   已标红的过去放松段保留（那就是「红持续到重新做动作」）。 */
+function idleWindowMarks(fr, th, hz, actRefHint, hadActHint, absOffset, b0Hint) {
+  const n = fr ? fr.length : 0
+  const marks = new Array(n).fill('')
+  const whys = new Array(n).fill('')
+  const out = { marks, whys, idleN: 0, idleSec: 0, idleFrames: 0, maxActKg: 0, sawAct: false }
+  const HZ = hz > 0 ? hz : EFF_HZ
+  const STEP = Math.max(20, Math.round(th.idleBlockMs / 1000 * HZ))
+  const SW = Math.max(3, Math.round(0.12 * HZ))
+  if (n < STEP * 2 + 20) return out
+  const kg = fr.map(p => p.kg)
+  const head = kg.slice(0, Math.max(10, Math.round(kg.length * 0.03))).sort((a, b) => a - b)
+  const b0 = isFinite(b0Hint) ? b0Hint : (head[Math.floor(head.length / 2)] || 0)
+  const sm = smooth(med3(fr.map(p => ({ t: p.t - fr[0].t, f: p.kg - b0, R: p.R }))), SW)
+  let lo = Infinity, hi = -Infinity
+  sm.forEach(p => { if (p.f < lo) lo = p.f; if (p.f > hi) hi = p.f })
+  const span = Math.max(hi - lo, 1e-3)
+  /* ref 同时接受外部活动参考：录制期动作段已滑出窗时也保持同一把尺子 */
+  const ref = Math.max(span / 2, actRefHint || 0, 1e-3)
+  const blocks = []
+  const start = absOffset ? (STEP - (absOffset % STEP)) % STEP : 0
+  for (let a = start; a + 20 <= n; a += STEP) {
+    const sub = sm.slice(a, Math.min(n, a + STEP))
+    if (sub.length < 20) break
+    let slo = Infinity, shi = -Infinity
+    sub.forEach(p => { if (p.f < slo) slo = p.f; if (p.f > shi) shi = p.f })
+    const actKg = shi - slo
+    if (actKg > out.maxActKg) out.maxActKg = actKg
+    const mean = sub.reduce((x, p) => x + p.f, 0) / sub.length
+    const flat = Math.abs(mean) < th.idleBaseN * ref || (mean - lo) / span < th.idleLoPosN
+    blocks.push({ a, b: Math.min(n - 1, a + STEP - 1), act: actKg / ref, flat })
+  }
+  let hadAct = !!hadActHint
+  const why = '动作已结束：力已释放并保持静止（未在做动作）'
+  blocks.forEach(bl => {
+    if (hadAct && bl.act < th.idleActN && bl.flat) {
+      out.idleN++
+      for (let i = bl.a; i <= bl.b; i++) {
+        if (rankMark('bad') > rankMark(marks[i])) { marks[i] = 'bad'; whys[i] = why; out.idleFrames++ }
+      }
+    }
+    if (bl.act >= th.idleHadActN) { hadAct = true; out.sawAct = true }   // 只认「之前」做过动作，不认本块
+  })
+  out.idleSec = out.idleN * th.idleBlockMs / 1000
+  return out
+}
+
+/* ★ v33 起始内收豁免区：仅急吸缓呼、且观察窗含段起点时启用。
+   返回「从帧 0 起、属于起始 U 型凹形态」的帧数；这些帧是急吸的正向证据，
+   v30 的 turns 与 v32 的 dip bounce 都不该在它们上面算「掉下去又上去」。
+   形态度量全相对自身 ref；只覆盖凹的下冲 + 回升到起点水平 + 一小段余量，
+   不覆盖整段吸相（实测凹宽 454/568/726ms，峰值在整段 11~21%），
+   所以后面缓呼里的塌陷 / 局部松抖照样判错。 */
+function notchExemptCount(ys, ref, hz, th) {
+  const lim = Math.min(ys.length, Math.max(20, Math.round(th.notchMaxMs / 1000 * hz)))
+  if (lim < 20) return 0
+  let iN = 0, nMin = Infinity
+  for (let i = 0; i < lim; i++) if (ys[i] < nMin) { nMin = ys[i]; iN = i }
+  if ((ys[0] - nMin) / Math.max(ref, 1e-6) < th.notchMinN) return 0
+  let iR = lim
+  const rLim = Math.min(ys.length, lim * 2)
+  for (let i = iN + 1; i < rLim; i++) if (ys[i] >= ys[0]) { iR = i; break }
+  return Math.min(ys.length, iR + Math.round(th.notchExemptPadMs / 1000 * hz))
+}
+
+/* ★ v32 局部回升量：短平滑通道上「掉下来又上去 / 抖一下」的突发偏差（相对 ref）。
+   ys 是已减基线的短平滑序列；half 是单侧配对窗口帧数。
+   对每个内部点，前/后 half 帧内的局部最高与最低构成两个成对幅值：
+     v = min(前最高, 后最高) - 当前   （谷：前面掉下来、后面又上去）
+     u = 当前 - max(前最低, 后最低)   （峰：前面冲上去、后面又回落）
+   取全序列最大值 / ref。单向趋势里两者都≈0，只有双向突发才显著。
+   同时返回最佳事件点索引 at，供调用方只染那一小段、不染整秒。 */
+function dipBounceOf(ys, ref, half) {
+  const n = ys.length
+  if (n < 5) return { b: 0, at: 0 }
+  let dv = 0, du = 0, atV = 0, atU = 0
+  for (let i = 1; i < n - 1; i++) {
+    let pre = -Infinity, post = -Infinity, preLo = Infinity, postLo = Infinity
+    const a = Math.max(0, i - half), b = Math.min(n, i + half + 1)
+    for (let j = a; j < i; j++) { if (ys[j] > pre) pre = ys[j]; if (ys[j] < preLo) preLo = ys[j] }
+    for (let j = i + 1; j < b; j++) { if (ys[j] > post) post = ys[j]; if (ys[j] < postLo) postLo = ys[j] }
+    const v = Math.min(pre, post) - ys[i], u = ys[i] - Math.max(preLo, postLo)
+    if (v > dv) { dv = v; atV = i }
+    if (u > du) { du = u; atU = i }
+  }
+  return dv >= du ? { b: dv / Math.max(ref, 1e-6), at: atV }
+                  : { b: du / Math.max(ref, 1e-6), at: atU }
+}
+
+/* ★ v30 单周期「2 秒观察 / 1 秒确认」滑窗分级（纯函数，录制期与关末共用同一口径）。
+   fr 是时间单调的帧数组；fromIdx 用于录制期只算新增窗口（关末传 0 全量）。
+   返回逐帧 marks/whys + 窗级统计；健康窗填 'pass'（标准绿），异常窗填 warn/bad。
+   调用方一律用 rankMark 只升不降写回，所以不会出现忽绿忽橙闪烁。
+   absOffset：录制期传观察窗起点的绝对帧号；仅当窗口含段起点(0) 且是急吸缓呼时，
+   起始 U 型凹豁免才生效 —— 窗口滑过起始凹后不再豁免，避免放过后期错误。 */
+function slideOneShotMarks(fr, modeKey, th, fromIdx, hzHint, absOffset) {
+  const n = fr ? fr.length : 0
+  const marks = new Array(n).fill('')
+  const whys = new Array(n).fill('')
+  const out = { marks, whys, winN: 0, badN: 0, warnN: 0, badFrac: 0, dipN: 0 }
+  const hz = hzHint > 0 ? hzHint : EFF_HZ
+  const OBS = Math.max(40, Math.round(th.slideObsMs / 1000 * hz))
+  const STEP = Math.max(20, Math.round(th.slideStepMs / 1000 * hz))
+  const SW = Math.max(3, Math.round(0.12 * hz))
+  if (n < OBS + 20) return out
+  const mode = MODES[modeKey] || MODES.slow_slow
+  /* 减段内静息基线：与 analyze 口径一致（实测段起点基线跨 -0.46~+0.93kg） */
+  const kg = fr.map(p => p.kg)
+  const head = kg.slice(0, Math.max(10, Math.round(kg.length * 0.03))).sort((a, b) => a - b)
+  const b0 = head[Math.floor(head.length / 2)] || 0
+  const rawM = med3(fr.map(p => ({ t: p.t - fr[0].t, f: p.kg - b0, R: p.R })))
+  const sm = smooth(rawM, SW)
+  /* v32 短平滑通道：30ms，保留局部 250~400ms 的突发下冲/抖动（120ms 通道会削掉大半） */
+  const smFast = smooth(rawM, Math.max(3, Math.round(0.030 * hz)))
+  const fastY = smFast.map(p => p.f)
+  const DIP_HALF = Math.max(8, Math.round(th.slideDipWinMs / 1000 * hz))
+  let lo = Infinity, hi = -Infinity
+  sm.forEach(p => { if (p.f < lo) lo = p.f; if (p.f > hi) hi = p.f })
+  const ref = Math.max((hi - lo) / 2, 1e-3)
+  const hyst = Math.max(ref * (mode.trendOnly ? 0.30 : 0.12), 2e-3)
+  /* v33：急吸缓呼的起始内收是正向证据，不参与「掉下去又上去」类判据 */
+  const exempt = (mode.allowHold && !absOffset) ? notchExemptCount(fastY, ref, hz, th) : 0
+  const exemptWhy = '起始内收（腹部先往里收、力位掉到零线以下）：胸式急吸成立'
+
+  /* 窗右端 i：观察 [i-OBS+1, i]，确认其中【较早的 STEP 帧】= [a, b]。
+     i 允许越过末尾，把最后一秒也确认掉（关末补色）；sub 由 slice 自动 clamp。 */
+  const start = Math.max(OBS - 1, fromIdx || 0)
+  for (let i = start; i < n + STEP; i += STEP) {
+    const a = Math.max(0, i - OBS + 1)
+    const b = Math.min(n - 1, i - STEP + 1)
+    /* v33：剔除起始凹帧后再算 turns / dip，凹本身不产生反转与回升量 */
+    const effFrom = Math.max(a, exempt)
+    const sub = sm.slice(effFrom, b + 1)
+    if (sub.length < 20 && b + 1 - a >= 20) { out.winN++; for (let k = a; k <= b; k++) { marks[k] = 'pass'; whys[k] = exemptWhy }; continue }
+    if (sub.length < 20) break
+    const turns = findTurns(sub, hyst).length
+    const dip = dipBounceOf(fastY.slice(effFrom, b + 1), ref, DIP_HALF)
+    const bad = turns >= th.slideBadTurns
+    const warn = turns >= th.slideWarnTurns
+    const c = bad ? 'bad' : warn ? 'warn' : 'pass'
+    const why = bad
+      ? ('2s/1s 窗内趋势明显破坏：' + turns + ' 次方向反转')
+      : warn ? ('2s/1s 窗内趋势不连续：' + turns + ' 次方向反转')
+             : ''
+    out.winN++
+    if (bad) out.badN++
+    else if (warn) out.warnN++
+    for (let k = a; k <= b; k++) {
+      if (k < exempt) { marks[k] = 'pass'; whys[k] = exemptWhy; continue }
+      if (rankMark(c) > rankMark(marks[k])) { marks[k] = c; whys[k] = why }
+    }
+    /* v32 局部松/抖：只染事件点附近的那一小段（约 0.4s），不把整秒确认区染掉。
+       单向缓呼沿没有回升，正常段的 bounce 很小；真正「掉下来又上去」才有。 */
+    if (dip.b >= th.slideDipWarnN) {
+      const dc = dip.b >= th.slideDipBadN ? 'bad' : 'warn'
+      const dw = '局部掉下来又上去 / 抖了一下（回升量 ' + dip.b.toFixed(2) + 'ref，松了或抖了）'
+      const center = effFrom + Math.min(Math.max(dip.at, 0), b - effFrom)
+      const R = Math.max(10, Math.round(0.20 * hz))
+      for (let k = Math.max(effFrom, center - R); k <= Math.min(b, center + R); k++) {
+        if (rankMark(dc) > rankMark(marks[k])) { marks[k] = dc; whys[k] = dw }
+      }
+      out.dipN++
+      /* dip 只染色、不进 badN/badFrac → 与 v31 idle 同口径：
+         局部松一下是「这一小段不对」，不把整段动作结论升级成 err_B。 */
+    }
+  }
+  out.badFrac = out.winN ? out.badN / out.winN : 0
+  return out
+}
+
 /* 主判定 v17：纯趋势（无量纲相对量），返回三态 + 可导出的逐帧 phase/mark。
    targetHz 可选：急吸急呼弹窗选的「1 秒 N 次」，随 CSV 的 target_hz 列一起导出。 */
 function analyze(frames, modeKey, ampRef, th, targetHz) {
@@ -597,7 +852,8 @@ function analyze(frames, modeKey, ampRef, th, targetHz) {
     minSegPts: 0, curvTrusted: false, smWinN: 0,
     cycHz: 0, typicalHz: 0, medInhDt: 0,
     nominalHz: 0, loLine: 0, winN: 0, winOkN: 0, winPassFrac: 0,
-    winMedHz: 0, winHz: [], slideOK: true, exCollapse: null
+    winMedHz: 0, winHz: [], slideOK: true, exCollapse: null,
+    idleN: 0, idleSec: 0
   }
   if (!frames || frames.length < 20) {
     empty.detail = '样本不足（<20 帧），先确认固件 320SPS 与 BLE 帧率'; return empty
@@ -705,6 +961,16 @@ function analyze(frames, modeKey, ampRef, th, targetHz) {
   const notchOK = oneShot && notch.depthN >= th.notchMinN &&
                   notch.widthMs <= th.notchMaxMs && notch.riseN >= th.notchRiseMinN
 
+  /* ★ v29 单周期「乱动」校验：全局主峰强制切分只认一组吸/呼，
+     会把「反复鼓收」平滑成一条看似单向的沿、mono 仍然很高 → 旧版判 pass 全绿。
+     这里补数迟滞转折点（hyst 相对自身 ref），多次反转即不是一次完整呼吸。
+     只做校验与染色，不改动切分本身，保证 v17 起的全部实测定标口径不变。 */
+  const turnChk = oneShot ? findTurns(det, hyst) : []
+  const turnPeaks = turnChk.filter(t => t.kind === 'peak').length
+  const multiTurn = oneShot && (turnChk.length > th.oneShotTurnsMax || turnPeaks > th.oneShotPeaksMax)
+  const multiWhy = '检测到 ' + turnChk.length + ' 次方向反转 / ' + turnPeaks +
+    ' 个峰：是反复鼓收，不是一次完整的' + mode.label
+
   /* p25 点数：与力大小无关，只判「这个节奏下每沿还剩几个点」 */
   const ptsArr = segs.map(s => s.i1 - s.i0 + 1).sort((a, b) => a - b)
   const minSegPts = ptsArr.length ? pctlQ(ptsArr, 0.25) : 0
@@ -796,16 +1062,18 @@ function analyze(frames, modeKey, ampRef, th, targetHz) {
     } else { tv = 'pass'; tw = '整段趋势持续、节奏极缓，越慢越好' }
   } else if (mode.allowHold) {
     if (exCol) { tv = 'err_A'; tw = exWhy
-    } else if (notchOK) {
-      tv = 'pass'
-      tw = '检出起始 U 型凹（腹部先内收再猛鼓起）+ 陡升：急吸成立；吸完何时起呼由学生决定'
+    } else if (!notchOK) {
+      /* v33：胸式急吸时腹部必须先往里收（力位掉到零线以下再猛鼓起）。
+         没这个起始内收，就不是这一关要的急吸 —— 不能因为趋势平缓而放行。 */
+      tv = 'err_A'
+      tw = '没检出起始 U 型凹：胸式急吸时腹部没有先内收（力位没掉下去再猛鼓起），这关的急吸不成立'
     } else if (G.monoI < th.trendMonoMinI) {
       tw = '吸相趋势不连续（单调比 ' + G.monoI.toFixed(2) + '）'
     } else if (G.sr < th.srFastSlowMin && G.rise > th.riseHoldMax) {
       tw = '吸相没有明显快于呼相（速率比 ' + G.sr.toFixed(2) + '、上升沿占比 ' + G.rise.toFixed(2) + '）'
     } else if (cycHz > th.cycFastSlowMax) {
       tw = '节奏偏快（实测约 ' + cycHz.toFixed(2) + ' 次/秒），不像急吸缓呼'
-    } else { tv = 'pass'; tw = '吸相对更快、趋势持续；起音时机由学生决定' }
+    } else { tv = 'pass'; tw = '检出起始 U 型凹（腹部先内收再猛鼓起）+ 陡升：急吸成立；吸完何时起呼由学生决定' }
   } else if (modeKey === 'slow_fast') {
     if (G.sr > th.srSlowFastMax || G.tr < th.trSlowFastMin) {
       tw = '呼相没有明显快于吸相（速率比 ' + G.sr.toFixed(2) + '、时长比 ' + G.tr.toFixed(2) + '）'
@@ -837,6 +1105,8 @@ function analyze(frames, modeKey, ampRef, th, targetHz) {
   } else {
     tv = 'pass'; tw = '吸呼缓急的相对趋势成立'
   }
+  /* v29：多次反转优先于一切趋势判据 —— 动作结构不对，谈不上缓急趋势 */
+  if (multiTurn) { tv = 'err_B'; tw = multiWhy }
 
   let pass = 0, errA = 0, errB = 0, retry = 0
   const notes = []
@@ -896,11 +1166,12 @@ function analyze(frames, modeKey, ampRef, th, targetHz) {
       } else if (neg) { v = 'err_A'; why = '吸相出现负坑（耸肩/胸式吸）'; inhM = BAD('耸肩/胸式吸，这关要求腹式') }
       else { v = 'pass'; why = '吸呼趋势持续、平缓' }
     } else if (mode.allowHold) {
+      /* v33：这一关的「负坑」是胸式急吸腹部内收的正向证据，不判耸肩/胸式吸错误。
+         呼相的突发塌陷仍由 exCol 单独抓，两者互不冲突。 */
       if (T.monoI < th.trendMonoMinI) { why = '吸相趋势不连续'; inhM = WARN('吸相趋势不连续') }
       else if (T.sr < th.srFastSlowMin && T.rise > th.riseHoldMax) {
         why = '吸相没有明显快于呼相'; inhM = WARN('吸相不够快')
-      } else if (neg) { v = 'err_A'; why = '吸相出现负坑（耸肩/胸式吸）'; inhM = BAD('耸肩/胸式吸，这关要求腹式') }
-      else { v = 'pass'; why = '猛吸趋势成立' }
+      } else { v = 'pass'; why = neg ? '起始内收 + 猛吸趋势成立（胸式急吸）' : '猛吸趋势成立' }
     } else if (modeKey === 'slow_fast') {
       if (T.sr > th.srSlowFastMax || T.tr < th.trSlowFastMin) {
         why = '呼相没有明显快于吸相'; exhM = WARN('呼相不够快')
@@ -929,8 +1200,18 @@ function analyze(frames, modeKey, ampRef, th, targetHz) {
     }
     fill(inh.i0, inh.i1, inhM.c, inhM.w)
     fill(exh.i0, exh.i1, exhM.c, exhM.w)
+    /* v33：没做出起始内收 → 只把「应该出现凹」的起始窗口标黄，不染整段吸相。
+       凹宽上限 900ms 是突发动作形态尺度，不锁力的大小。 */
+    if (mode.allowHold && !notchOK && !exHit) {
+      const limI = Math.min(frameMarks.length - 1, Math.round(th.notchMaxMs / 1000 * hz))
+      const w0 = '没检出起始 U 型凹：胸式急吸时腹部没有先往里收'
+      fill(0, limI, 'warn', w0)
+      segList.push({ n: 1, part: '吸·起始', color: 'warn', why: w0,
+        t0: 0, t1: limI / Math.max(hz, 1) * 1000 })
+      notes.push(w0)
+    }
     if (exHit) fill(exCol.i0, exCol.i1, 'bad', '突发塌陷：缩肚')
-    if (neg && !mode.chest) {
+    if (neg && !mode.chest && !mode.allowHold) {
       const ni = rawM.findIndex(p => p.t >= neg.t)
       if (ni >= 0) {
         const half = Math.max(1, Math.round((neg.width / 2) * hz / 1000))
@@ -951,8 +1232,37 @@ function analyze(frames, modeKey, ampRef, th, targetHz) {
     if (why) notes.push(why)
   })
 
+  /* ★ v29 乱动染色：从第 2 个峰起标待改进（只覆盖 pass / 未判定，不抹掉已有 bad），
+     老师能一眼看出「从哪一刻开始变成反复鼓收」；segList 同步给一条可跳转条目。 */
+  if (multiTurn) {
+    const pk2 = turnChk.filter(t => t.kind === 'peak')[1]
+    const fromI = pk2 ? pk2.i : 0
+    for (let i = Math.max(0, fromI); i < frameMarks.length; i++) {
+      if (frameMarks[i] !== 'bad') { frameMarks[i] = 'warn'; frameWhy[i] = multiWhy }
+    }
+    segList.push({ n: 1, part: '全程', color: 'warn', why: multiWhy,
+      t0: det[Math.min(fromI, det.length - 1)].t, t1: det[det.length - 1].t })
+    notes.push(multiWhy)
+  }
+
   /* 整段 verdict 由趋势中位数决定；逐周期一致性只做「明显背离」保护，不再逐周期踩线 */
   let verdict = tv, detail = tw
+
+  /* ★ v30：单周期档用「2 秒观察 / 1 秒确认」滑窗重判逐帧颜色，并按红窗比例升级整段结论。
+     整段趋势中位数只回答「这一整段大致在做什么」，回答不了「哪一秒崩了」；
+     滑窗把局部破坏单独标出来，两者叠加、只升不降。 */
+  let slide = null
+  if (oneShot && cycles.length) {
+    slide = slideOneShotMarks(frames, modeKey, th, 0, hz, 0)
+    slide.marks.forEach((c, i) => {
+      if (rankMark(c) > rankMark(frameMarks[i])) { frameMarks[i] = c; frameWhy[i] = slide.whys[i] || '' }
+    })
+    if (slide.badFrac > th.slideVerdictBadFrac && verdict !== 'err_A') {
+      verdict = 'err_B'
+      detail = '2秒观察/1秒确认：' + slide.badN + '/' + slide.winN + ' 窗趋势明显破坏（' +
+        Math.round(slide.badFrac * 100) + '%），不是一次稳定的' + mode.label + ' · ' + detail
+    }
+  }
   if (tv === 'pass' && cycles.length && pass / cycles.length < th.minPassFrac) {
     verdict = 'retry'
     detail = '整段趋势达标，但只有 ' + pass + '/' + cycles.length + ' 个周期跟得上 · ' + tw
@@ -993,9 +1303,22 @@ function analyze(frames, modeKey, ampRef, th, targetHz) {
     notes.push('呼相突发塌陷：缓呼中突然缩肚')
   }
   detail += ' · 吸/呼速率比 ' + G.sr.toFixed(2) + ' · 单调比 ' + G.monoI.toFixed(2) + '/' + G.monoE.toFixed(2)
+  if (slide && slide.winN) detail += ' · 2s观察1s确认 ' + slide.winN + ' 窗（' +
+    slide.badN + ' 红 / ' + slide.warnN + ' 橙' +
+    (slide.dipN ? '，其中 ' + slide.dipN + ' 窗检出局部松/抖' : '') + '）'
   if (oneShot) detail += ' · ' + (notchOK
-    ? ('起始 U 型凹 ' + notch.depthN.toFixed(2) + 'ref/' + notch.widthMs.toFixed(0) + 'ms（急吸标志）')
+    ? ('起始 U 型凹 ' + notch.depthN.toFixed(2) + 'ref/' + notch.widthMs.toFixed(0) + 'ms（急吸标志，本关必需）')
     : '未检出起始 U 型凹')
+
+  /* ★ v31：动作已结束/放松的区间独立标红，覆盖所有判定模式。
+     不计入 badN / slideBadFrac / segList，也不改 verdict ——
+     「做完动作后放松几秒才点结束」不是动作做错，只是这段没在做动作；
+     但曲线要红，且整段趋势判定不该再被这段尾巴稀释。 */
+  const idle = idleWindowMarks(frames, th, hz, 0)
+  idle.marks.forEach((c, i) => {
+    if (rankMark(c) > rankMark(frameMarks[i])) { frameMarks[i] = c; frameWhy[i] = idle.whys[i] || '' }
+  })
+  if (idle.idleN) detail += ' · ' + idle.idleSec.toFixed(0) + ' 秒未在做动作（已标红，不计入动作判定）'
 
   const segSummary = cycles.length
     ? ((oneShot ? '1 次呼吸' : (cycles.length + ' 个周期')) + ' · ' +
@@ -1007,7 +1330,12 @@ function analyze(frames, modeKey, ampRef, th, targetHz) {
     verdict, detail, cycles, segments: segs, phases,
     frameMarks, frameWhy, segList, segSummary, hz, ampRef: ref, notes,
     minSegPts, curvTrusted, smWinN, cycHz, typicalHz, medInhDt,
-    nominalHz, loLine, winN, winOkN, winPassFrac, winMedHz, winHz, slideOK, exCollapse: exCol
+    nominalHz, loLine, winN, winOkN, winPassFrac, winMedHz, winHz, slideOK, exCollapse: exCol,
+    multiTurn, turnCount: turnChk.length, turnPeaks,
+    slideN: slide ? slide.winN : 0, slideBadN: slide ? slide.badN : 0,
+    slideWarnN: slide ? slide.warnN : 0, slideBadFrac: slide ? slide.badFrac : 0,
+    slideDipN: slide ? slide.dipN : 0,
+    idleN: idle.idleN, idleSec: idle.idleSec
   }
 }
 
@@ -1619,8 +1947,7 @@ Page({
     /* 单次动作（缓吸缓呼/急吸缓呼/缓吸急呼）：一次呼吸 20~50 秒，10 秒窗装不下，
        滑窗重判会把同一帧判出不同颜色（实测翻转 32~89%）。录制期不反复重判，关末一次性定色。 */
     if (ONE_SHOT[this.data.modeKey]) {
-      const h = '单次动作：录制中不反复判定，结束后一次性定色'
-      if (h !== this.data.previewHint) this.setData({ previewHint: h })
+      this.previewOneShot()
       return
     }
     /* 多周期（急吸急呼）：最近 10 秒观察，只确认其中较早的 5 秒，且颜色只升不降。 */
@@ -1630,6 +1957,21 @@ Page({
     if (!a.frameMarks || a.frameMarks.length !== slice.length) return
     const confirmEnd = this._frames.length - CONFIRM_LAG
     const from = Math.max(off, this._confirmUntil || off)
+    /* v31：放松段独立检测，活动参考取本遍已观测最大值（重置后从 0 重新长） */
+    if (this._idleB0 === null || this._idleB0 === undefined) {
+      const h = this._frames.slice(0, Math.max(10, Math.round(this._frames.length * 0.03))).map(p => p.kg).sort((a, b) => a - b)
+      this._idleB0 = h[Math.floor(h.length / 2)] || 0
+    }
+    const id = idleWindowMarks(slice, TH, EFF_HZ, this._idleActRef || 0, this._idleHadAct, off, this._idleB0)
+    if (id.maxActKg > (this._idleActRef || 0)) this._idleActRef = id.maxActKg
+    if (id.sawAct) this._idleHadAct = true
+    /* idle 独立作用于整个观察窗（理由同上：1s 块与确认指针不对齐） */
+    for (let i = 0; i < slice.length; i++) {
+      const f = this._frames[off + i]
+      if (!f) continue
+      const ic = id.marks[i]
+      if (ic && rankMark(ic) > rankMark(f.mark)) { f.mark = ic; f.markWhy = id.whys[i] || '' }
+    }
     for (let i = from - off; i < confirmEnd - off && i < a.frameMarks.length; i++) {
       const f = this._frames[off + i]
       if (!f) continue
@@ -1638,12 +1980,64 @@ Page({
     }
     if (confirmEnd > from) this._confirmUntil = confirmEnd
     const n = a.segList.filter(s => s.color === 'bad').length
-    const hint = a.cycles.length
+    const hint = id.idleN
+      ? ('⚠ 已放松 / 没在做动作（最近 ' + id.idleSec.toFixed(0) + ' 秒已标红）· 重新做动作即恢复')
+      : a.cycles.length
       ? ('最近 ' + a.cycles.length + ' 个周期 · 已确认 ' + Math.max(0, this._confirmUntil - off) + ' 帧' +
          (n ? ' · ' + n + ' 段已标红，看看哪里不对' : ' · 暂未发现明显问题'))
       : '正在找呼吸周期…'
     if (hint !== this.data.previewHint) this.setData({ previewHint: hint })
   },
+  /* ★ v30 单周期录制期：与关末完全同一套「2 秒观察 / 1 秒确认」滑窗分级。
+     每 1.5 秒只处理最近 PREVIEW_WIN 帧里的新增确认区间（O(窗)），
+     用 rankMark 只升不降写回 —— 边录边出绿/橙/红，不会忽绿忽橙闪烁。
+     关末 finishTrial 仍走 analyze 的全量滑窗，把最后一秒补齐。 */
+  previewOneShot() {
+    const fr = this._frames
+    if (fr.length < 60) return
+    const off = Math.max(0, fr.length - PREVIEW_WIN)
+    const win = fr.slice(off)
+    if (this._idleB0 === null || this._idleB0 === undefined) {
+      const h = fr.slice(0, Math.max(10, Math.round(fr.length * 0.03))).map(p => p.kg).sort((a, b) => a - b)
+      this._idleB0 = h[Math.floor(h.length / 2)] || 0
+    }
+    const sl = slideOneShotMarks(win, this.data.modeKey, TH, 0, EFF_HZ, off)
+    /* v31：放松段独立检测；活动参考取本遍已观测最大值，动作滑出 10s 窗也不失真 */
+    const id = idleWindowMarks(win, TH, EFF_HZ, this._idleActRef || 0, this._idleHadAct, off, this._idleB0)
+    if (id.maxActKg > (this._idleActRef || 0)) this._idleActRef = id.maxActKg
+    if (id.sawAct) this._idleHadAct = true
+    if (!sl.winN && !id.maxActKg) return
+    const at = Math.max(off, this._confirmUntil || off)
+    let nBad = 0, nWarn = 0, nIdle = 0
+    for (let j = 0; j < win.length; j++) {
+      const f = fr[off + j]
+      if (!f) continue
+      /* 趋势分级只写新增确认区（沿用只升不降）；
+         idle 独立作用于整个观察窗 —— 它的 1s 块与 _confirmUntil 不对齐
+         （BLE 每帧 19 点，确认指针不是 160 的整数倍），限制在新增区会整块漏标。
+         只升不降写回已确认区无害，正好实现「放松段持续标红，直到重新做动作」。 */
+      if (off + j >= at) {
+        const c = sl.marks[j]
+        if (rankMark(c) > rankMark(f.mark)) {
+          f.mark = c; f.markWhy = sl.whys[j] || ''
+          if (c === 'bad') nBad++; else if (c === 'warn') nWarn++
+        }
+      }
+      const ic = id.marks[j]
+      if (ic && rankMark(ic) > rankMark(f.mark)) {
+        f.mark = ic; f.markWhy = id.whys[j] || ''
+        if (ic === 'bad') { nBad++; nIdle++ }
+      }
+    }
+    this._confirmUntil = fr.length
+    const h = ('2秒观察 / 1秒确认 · ' + sl.winN + ' 窗（' + sl.badN + ' 红 / ' + sl.warnN + ' 橙）' +
+      (nBad || nWarn ? ' · 新增 ' + nWarn + ' 橙 / ' + nBad + ' 红' : '') +
+      (nIdle ? ' · ⚠ 已放松 / 没在做动作（' + nIdle + ' 帧标红，重新做动作即恢复）' :
+       sl.badN ? ' · ⚠ 局部趋势明显破坏' : sl.warnN ? ' · 局部趋势待改进' : ' · 趋势连续') +
+      ' · 点「结束并出结果」看完整结论')
+    if (h !== this.data.previewHint) this.setData({ previewHint: h })
+  },
+
   syncYAxis() {
     if (RAW_DISPLAY) {
       // counts 量程：按最近数据的 ΔR 自适应，至少 ±500，含 0 基线
@@ -2438,6 +2832,9 @@ Page({
   /* R0 在「就绪」时已冻结，这里不再重设，连做多关基线一致 */
   startTrial(m, judge, hz) {
     this._frames = []; this._lastLongHint = 0; this._confirmUntil = 0
+    this._idleActRef = 0    // v31：重置后活动参考从 0 重新长
+    this._idleHadAct = false // v31：重置后不认「之前做过动作」，静息段不误标红
+    this._idleB0 = null      // v31：重置后重新取本遍起始放松基线
     this._peak = -Infinity; this._sum = 0; this._count = 0
     this._autoFollow = true; this._winT0 = 0
     this._recStartWall = Date.now()
@@ -2553,7 +2950,9 @@ Page({
       retry: { t: '↻ 请重做 / 信号不足', c: 'mute' }
     }
     const m = map[a.verdict] || map.retry
-    const extra = ' · 实测 ' + a.hz.toFixed(1) + 'Hz · ' + a.cycles.length + ' 个周期'
+    const extra = ' · 实测 ' + a.hz.toFixed(1) + 'Hz · ' + a.cycles.length + ' 个周期' +
+      (a.multiTurn ? ' · ' + a.turnCount + ' 次方向反转' : '') +
+      (a.idleN ? ' · ' + a.idleSec.toFixed(0) + ' 秒未在做动作（已标红）' : '')
 
     // 把 phase / 染色 / 原因写到每一帧：绘图按 mark 分色，CSV 按 mark 导出
     a.phases.forEach((p, i) => {
@@ -2563,6 +2962,20 @@ Page({
       const c = a.frameMarks[i] || ''
       if (rankMark(c) > rankMark(f.mark)) { f.mark = c; f.markWhy = a.frameWhy[i] || '' }
     })
+
+    /* v28 一致性兜底：结果卡说「做错了」时曲线不能还全绿。
+       整段 verdict 由趋势中位数给出、逐段染色由同源判据给出，正常情形本就同步；
+       但提前返回 / 边界样本可能出现「verdict 非 pass 却没有任何 warn/bad 帧」。
+       这里只补一个最低限度的提示色，绝不改判定结论；只升不降仍然成立
+       （warn/bad 的 rank 高于 pass 与 ''）。 */
+    const anyMarked = a.frameMarks.some(c => c === 'warn' || c === 'bad')
+    if (!anyMarked && a.verdict !== 'pass' && a.verdict !== 'free') {
+      const c = a.verdict === 'err_B' ? 'bad' : 'warn'
+      a.frameMarks.forEach((_, i) => {
+        const f = this._frames[aOff + i]
+        if (f && rankMark(c) > rankMark(f.mark)) { f.mark = c; f.markWhy = a.detail || '' }
+      })
+    }
 
     // 异常段列表：analyze 内 t 已归一到窗口起点，加回绝对时间供视窗定位
     const tOff = aWin.length ? aWin[0].t : 0
