@@ -61,6 +61,8 @@
       <text class="lg lg-warn">━ 待改进</text>
       <text class="lg lg-bad">━ 不标准</text>
       <text class="lg lg-none">━ 未判定</text>
+      <text class="lg lg-pitch">━ 音高 F0</text>
+      <text class="lg lg-sg">━ 保形平滑 SG（旁路佐证）</text>
     </view>
 
     <view class="chart-body">
@@ -93,6 +95,25 @@
         <text class="jump" data-d="1" bindtap="onPanTap">▶</text>
       </view>
     </view>
+
+    <!-- ★ v79 音高区独立于 chart-footer（不再与「跳到最新」挤同一行），两行固定结构 -->
+    <view class="pitch-box">
+      <view class="pitch-line">
+        <text class="pitch-now">{{pitchOn ? pitchNowText : '🎵 音高曲线未开'}}</text>
+        <text class="pitch-open" wx:if="{{!pitchOn}}" bindtap="onPitchStart">开启音高</text>
+        <text class="pitch-stop" wx:if="{{pitchOn}}" bindtap="onPitchStop">关闭音高</text>
+      </view>
+      <view class="pitch-line pitch-line-2">
+        <text class="pitch-align">{{pitchOn ? pitchAlignText : '同启近似 · 可随时开启或关闭'}}</text>
+        <text class="pitch-go" wx:if="{{pitchNeedAuth}}" bindtap="onPitchOpenSetting">去开启麦克风权限</text>
+      </view>
+    </view>
+    <view class="pitch-line pitch-line-3" wx:if="{{pitchOn}}">
+      <text class="pitch-label-toggle" bindtap="onPitchLabelToggle">{{pitchLabelOn ? '🏷 音名标注：开（跳音 / 每3s）' : '🏷 音名标注：关'}}</text>
+      <text class="pitch-label-last">{{pitchLabelLast}}</text>
+    </view>
+    <view class="pitch-hint" wx:if="{{pitchHint}}">{{pitchHint}}</view>
+    <view class="sg-hint" wx:if="{{sgHint}}">{{sgHint}}</view>
   </view>
 
   <!-- ③ 选择模式 -->
@@ -140,6 +161,13 @@
       <button class="btn btn-outline" bindtap="exportExcel">导出 CSV</button>
     </view>
     <view class="ctrl-row">
+      <button class="btn btn-outline" bindtap="onVpTap">🎤 唱法识别</button>
+    </view>
+    <!-- ★ v59 唱法判定去入口后，麦克风权限提示统一由 vpNeedAuth 驱动 -->
+    <view class="ctrl-row" wx:if="{{vpNeedAuth}}">
+      <button class="btn btn-outline" bindtap="onOpenRecordSetting">去开启麦克风权限</button>
+    </view>
+    <view class="ctrl-row">
       <button class="btn btn-outline" bindtap="toggleCalib">{{calibrating ? '完成校准' : '个体校准(可选)'}}</button>
       <button class="btn btn-outline" bindtap="clearData">清空本段</button>
       <button class="btn btn-gray" bindtap="clearBaseline">清除基准</button>
@@ -179,6 +207,237 @@
       <text class="seg-go">定位 ›</text>
     </view>
     <text class="seg-foot" wx:if="{{segList.length}}">点条目可把曲线滚到该段 · 红/橙段在曲线上已同步标出</text>
+  </view>
+
+  <!-- ★ v59 「唱法判定」入口与结果卡已移除，功能整合到「唱法识别」 -->
+
+  <!-- v42/v61 唱法分析结论：按速度 + 每个字的时长判定，全部在主页面 -->
+  <view class="card vp-ana-card" wx:if="{{vpSpecOn}}">
+    <view class="voice-head"><text class="card-title">唱法分析 · {{vpTypes[vpTypeIdx]}}</text></view>
+    <view class="vp-rec {{vpConflict ? 'vp-rec-warn' : 'vp-rec-ok'}}" wx:if="{{vpRecText}}">
+      <text class="vp-rec-t">{{vpRecText}}</text>
+      <text class="vp-rec-w" wx:if="{{vpRecWhy}}">{{vpRecWhy}}</text>
+    </view>
+    <text class="vp-info" wx:if="{{vpSpeedText}}">速度：{{vpSpeedText}}</text>
+    <!-- v61 字边界拆分与字内倾向漂移（不把字边界伪装成唱法边界） -->
+    <text class="vp-info" wx:if="{{vpSyllText}}">{{vpSyllText}}</text>
+    <text class="vp-info" wx:if="{{vpDriftText}}">{{vpDriftText}}</text>
+    <!-- v51 句级证据分配结论（覆盖–风险权衡） -->
+    <text class="vp-info" wx:if="{{vpEvidenceText}}">{{vpEvidenceText}}</text>
+    <!-- ★ v67 主页面同款滑条：弹窗关掉后仍可调占比，实时对照结果 -->
+    <view class="vp-weight" wx:if="{{vpRecText}}">
+      <text class="vp-weight-t">占比：{{vpBaseWeightText}}</text>
+      <slider class="vp-weight-slider" min="0" max="100" step="5" value="{{vpBaseWeightPct}}"
+              bindchanging="onVpBaseWeight" bindchange="onVpBaseWeight"
+              activeColor="#3f6f70" block-size="20" />
+      <text class="vp-weight-s">最左＝完全按规则　最右＝只按基准；拖动即时重算，松手才重写 Excel。</text>
+    </view>
+    <!-- v52 噪底画像 / 质量门提示（不改信号） -->
+    <text class="vp-info" wx:if="{{vpNoiseText}}">{{vpNoiseText}}</text>
+    <!-- v44 三维度并列结论（起音 / 声带模式 / 喉位代理） -->
+    <view class="vp-dims" wx:if="{{vpDimsText}}">
+      <text class="vp-dims-t">三维度判定（按字统计）</text>
+      <text class="vp-dims-l">{{vpDimsText}}</text>
+      <text class="vp-dims-s" wx:if="{{vpCalText}}">{{vpCalText}}</text>
+      <text class="vp-dims-s" wx:if="{{vpBeltText}}">{{vpBeltText}}</text>
+      <text class="vp-dims-s" wx:if="{{vpTypeBaseText}}">{{vpTypeBaseText}}</text>
+      <text class="vp-dims-s" wx:if="{{vpRejectText}}">{{vpRejectText}}</text>
+    </view>
+    <view class="vp-btns" wx:if="{{vpConflict}}">
+      <button class="btn btn-primary" bindtap="onVpCorrect">按识别结果纠正</button>
+      <button class="btn btn-outline" bindtap="onVpKeep">保持原标注</button>
+    </view>
+    <text class="vp-info" wx:if="{{vpAction}}">纠错：{{vpAction}}</text>
+    <!-- v50/v61 逐字判定表格：结构化列替代长段文字，整表可横滚，行可点跳转 -->
+    <scroll-view class="vp-table" scroll-x wx:if="{{vpTableRows.length}}">
+      <view class="vp-table-inner">
+        <view class="vp-tr vp-th">
+          <text class="vp-td vp-c-no">字 / 时段</text>
+          <text class="vp-td vp-c-on">起音</text>
+          <text class="vp-td vp-c-tk">声带</text>
+          <text class="vp-td vp-c-ly">喉位</text>
+          <text class="vp-td vp-c-air">气流 z</text>
+          <text class="vp-td vp-c-st">结论</text>
+        </view>
+        <view wx:for="{{vpTableRows}}" wx:key="key" class="vp-tr {{item.cls}}"
+              data-c="{{item.cursor}}" bindtap="onVpDevBarTap">
+          <view class="vp-td vp-c-no"><text class="vp-no">{{item.no}}</text><text class="vp-time">{{item.time}}</text></view>
+          <text class="vp-td vp-c-on">{{item.onset}}</text>
+          <text class="vp-td vp-c-tk">{{item.fold}}</text>
+          <text class="vp-td vp-c-ly">{{item.larynx}}</text>
+          <text class="vp-td vp-c-air">{{item.air}}</text>
+          <view class="vp-td vp-c-st"><text>{{item.state}}</text><text class="vp-bands" wx:if="{{item.bands}}">{{item.bands}}</text></view>
+        </view>
+      </view>
+    </scroll-view>
+    <view class="vp-btns">
+      <button class="btn btn-primary" wx:if="{{vpStage == 'done'}}" bindtap="onVpOpenExcel">打开 Excel</button>
+      <button class="btn btn-gray" bindtap="onVpReset">重置</button>
+    </view>
+  </view>
+
+  <!-- v40 唱法识别频谱：主页面独立卡片，关弹窗不影响 -->
+  <view class="card vp-spec-card" wx:if="{{vpSpecOn}}">
+    <view class="voice-head">
+      <text class="card-title">频谱 · {{vpTypes[vpTypeIdx]}}</text>
+      <text class="voice-debug-on vp-debug-fixed">🔍 侦错中</text>
+    </view>
+    <text class="vp-spec-hint">{{vpSpecHint}}</text>
+    <!-- v54 帧信息与侦错提示移到图外上方，不再遮挡谱线 -->
+    <text class="spec-out-info">{{vpSpecInfoText}}</text>
+    <text class="spec-out-dev">{{vpSpecDevText}}</text>
+    <canvas type="2d" id="vpSpecCanvas" class="spec-canvas"></canvas>
+    <!-- 侦错模式才显示：播放器式时间轴偏差标记 -->
+    <view class="voice-dev-track">
+      <view wx:for="{{vpDevBars}}" wx:key="cursor"
+            class="voice-dev-bar" style="left: {{item.left}}%; width: {{item.width}}%;"
+            data-c="{{item.cursor}}" bindtap="onVpDevBarTap"></view>
+    </view>
+    <view class="voice-axis-row">
+      <text class="voice-cur">{{vpCursorText}}</text>
+      <text class="voice-axis-note">对数频率 80Hz~素材奈奎斯特（自动识别） · 碰声波条 / 播放实时刷谱</text>
+    </view>
+    <!-- v43 实时初步诊断：播放时随游标走到第几个字 -->
+    <text class="vp-now" wx:if="{{vpNowText}}">{{vpNowText}}</text>
+    <!-- v43 进度条最左加播放按钮，声波条占剩余宽度 -->
+    <view class="vp-timeline-row">
+      <view class="vp-play-btn {{vpPlaying ? 'vp-play-on' : ''}}" catchtap="onVpPlayToggle">{{vpPlaying ? '⏸' : '▶'}}</view>
+      <view class="vp-wave-wrap" id="vpWaveWrap" bindtouchstart="onVpWaveTouch"
+            catchtouchmove="onVpWaveTouch" bindtouchend="onVpWaveTouch">
+        <canvas type="2d" id="vpWaveCanvas" class="vp-wave-canvas"></canvas>
+      </view>
+    </view>
+    <!-- v49 真机播放状态链：没声音时直接看这一行，不用猜 -->
+    <text class="vp-play-diag" wx:if="{{vpPlayDiag}}">播放状态：{{vpPlayDiag}}</text>
+    <text class="vp-spec-foot">点左侧「▶」从当前位置播放这句录音，游标、频谱与上方诊断会跟着声音走；声波图每 0.02s 一柱，手碰到哪就直接跳到那一瞬，按住可滑动；频谱固定显示偏离频带与偏差时段（侦错常开）。直接截图即可。</text>
+  </view>
+
+  <!-- v37 唱法识别弹窗：与腰带同一个页面，识别 + 记录 + 纠错，纯本地 -->
+  <view class="modal-mask" wx:if="{{vpModal}}" bindtap="onVpCancel">
+    <view class="modal-box vp-box" catchtap="onVpNoop">
+      <text class="modal-title">唱法识别</text>
+      <text class="modal-sub">三维度规则：起音(硬·软·舒) / 声带模式(厚·薄) / 喉位（仅倾向）· 本地出 Excel</text>
+
+      <text class="vp-label">标注唱法（这句要唱的 / 老师认定的，写进 Excel）</text>
+      <view class="vp-types">
+        <view wx:for="{{vpTypes}}" wx:key="*this"
+              class="vp-type {{vpTypeIdx == index ? 'vp-on' : ''}}"
+              data-i="{{index}}" bindtap="onVpTypeTap">{{item}}</view>
+      </view>
+
+      <!-- v63 口径：声带轴厚/薄二值，基频退出判别 -->
+      <text class="vp-label">判定口径（固定，写进 Excel）</text>
+      <text class="vp-hint">真声=硬起音+厚；假声=软起音+薄；强混=舒起音+厚；弱混=舒起音+薄。{{vpFoldLabel}}。基频只作分层索引与证据权重支点，不进判定；喉位仅倾向，不参与最终决定。</text>
+
+      <!-- ★ v65 四类个人基准（可选）：测之前四类各说一次「一二三」 -->
+      <text class="vp-label">个人基准（可选，四类各说一次「一二三」）</text>
+      <text class="vp-info" wx:if="{{vpBaseStatusText}}">{{vpBaseStatusText}}</text>
+      <!-- ★ v67 规则 / 基准占比滑条：0=完全按规则，100=只按基准 -->
+      <view class="vp-weight">
+        <text class="vp-weight-t">占比：{{vpBaseWeightText}}</text>
+        <slider class="vp-weight-slider" min="0" max="100" step="5" value="{{vpBaseWeightPct}}"
+                bindchanging="onVpBaseWeight" bindchange="onVpBaseWeight"
+                activeColor="#3f6f70" block-size="20" />
+        <text class="vp-weight-s">最左＝完全按规则　最右＝只按基准；拖动即时重算主页面结论，松手才重写 Excel。</text>
+      </view>
+      <text class="vp-hint">★ 直接点按钮采集：白色＝未采，点一下开始录（前缀 ●）；红色＝录制中，再点一下结束并储存；绿色＝已存一个采样（前缀 ✓），点一下会问要不要删除并重录。按钮文字恒为唱法名，不追加说明以免小按钮变形。用该唱法说一次「一二三」，每类只留最新一次采样；基准刻意说标准，之后「类内典型度」与规则匹配率按占比滑条参与句级排序。不采也能正常判定。</text>
+      <view class="vp-types">
+        <view wx:for="{{vpBaseChips}}" wx:key="key"
+              class="vp-type {{item.cls}}"
+              data-i="{{item.i}}" bindtap="onVpBaseTap">{{item.text}}</view>
+      </view>
+      <text class="vp-hint" wx:if="{{vpBaseModeText}}">{{vpBaseModeText}}</text>
+      <view class="vp-btns">
+        <button class="btn btn-gray" bindtap="onVpBaseClear">清除个人基准</button>
+      </view>
+
+      <!-- ★ v69 云端基准库：多份存档 / 选用 / 删除；只传分析后的基准数据 -->
+      <text class="vp-label">云端基准库（可选，多份存档 / 选用 / 删除）</text>
+      <text class="vp-info">{{vpCloudText}}</text>
+      <view class="vp-meta-row">
+        <input class="form-input vp-note" value="{{vpCloudName}}" bindinput="onVpCloudName"
+               placeholder="基准名称（留空自动：基准 N）" />
+        <button class="btn btn-outline" bindtap="onVpCloudSave">☁ 上传当前基准</button>
+      </view>
+      <view class="vp-btns">
+        <button class="btn btn-gray" bindtap="onVpCloudRefresh">↻ 刷新云端列表</button>
+      </view>
+      <view class="vp-cloud-row" wx:for="{{vpCloudList}}" wx:key="id">
+        <text class="vp-cloud-t">{{item.name}} · 已采 {{item.n}}/4 类 · {{item.bands}} 频段 · {{item.at}} · {{item.size}}{{item.mismatch ? ' · ⚠ 口径已变建议重采' : ''}}</text>
+        <view class="vp-btns">
+          <button class="btn {{item.active ? 'btn-primary' : 'btn-outline'}}" data-id="{{item.id}}"
+                  bindtap="onVpCloudUse">{{item.active ? '✓ 已选用' : '选用'}}</button>
+          <button class="btn btn-gray" data-id="{{item.id}}" bindtap="onVpCloudDel">删除</button>
+        </view>
+      </view>
+      <text class="vp-info" wx:if="{{vpCloudMismatch}}">{{vpCloudMismatch}}</text>
+      <text class="vp-hint">★ 定版口径：云端只存【四类锚点＋3072 频段均值】（约 17KB/类、67KB/四类），由代码白名单强制，不传原始音频、谱矩阵或 Excel；上传前需开通云开发、建集合 ksst_typebase，并部署云函数 ksstTypeBase（不部署则自动降级直连，列表上限 20 份）。没开通/没网时本地基准照常可用。</text>
+
+      <text class="vp-label">受试者：{{subject}}（用页面上方输入框改）· 备注</text>
+      <input class="form-input vp-note" value="{{vpNote}}" bindinput="onVpNote" placeholder="选填：第1遍 / 状态好" />
+      <!-- v51 选填元数据：仅写进 Excel 供日后分层检验，不参与判定 -->
+      <text class="vp-label">性别 / 声部（选填，不参与判定）</text>
+      <view class="vp-meta-row">
+        <input class="form-input vp-note" value="{{vpGender}}" bindinput="onVpGender" placeholder="性别（选填）" />
+        <input class="form-input vp-note" value="{{vpVoicePart}}" bindinput="onVpVoicePart" placeholder="声部/音域（选填）" />
+      </view>
+
+      <!-- v60 砖墙 40Hz 低切：分析与回听统一预处理，默认开 -->
+      <view class="vp-hp-row">
+        <text class="vp-hint">砖墙 40Hz 低切（切风声/手持轰鸣，分析与回听同步，默认开）</text>
+        <switch checked="{{vpHpOn}}" bindchange="onVpHpToggle" color="#3f6f70" />
+      </view>
+      <text class="vp-hint">开/关为两套采集口径，Excel 记 brickwall_hz；采集数据请固定同一状态</text>
+      <!-- ★ v75 采样 / 正式录彻底分离：
+           采样中隐藏整个正式录区，结束只由上方三态按钮再点一次完成；
+           正式录（上传 / 录 20 秒 / 提前结束并分析）只在非采样态出现。 -->
+      <view wx:if="{{!vpBaseCapturing}}">
+        <view class="vp-btns">
+          <button class="btn btn-primary" bindtap="onVpUpload" disabled="{{vpBusy}}">选择音频上传</button>
+          <button class="btn btn-outline" bindtap="onVpRecord" disabled="{{vpBusy}}">录 20 秒</button>
+        </view>
+        <view class="vp-btns" wx:if="{{vpStage == 'rec'}}">
+          <button class="btn btn-red" bindtap="onVpStop">提前结束并分析</button>
+        </view>
+      </view>
+      <view class="vp-cap-tip" wx:if="{{vpBaseCapturing}}">
+        <text>采样中：用【{{vpBaseCaptureLabel}}】说一次「一二三」，再点一次上方红色按钮结束并储存（或等 20 秒自动结束）。下方正式录区在采样结束后才出现。</text>
+      </view>
+      <text class="vp-hint" wx:if="{{vpHint}}">{{vpHint}}</text>
+      <view class="vp-btns" wx:if="{{vpNeedAuth}}">
+        <button class="btn btn-outline" bindtap="onOpenRecordSetting">去开启麦克风权限</button>
+      </view>
+      <text class="vp-info" wx:if="{{vpInfo}}">{{vpInfo}}</text>
+      <text class="vp-acoustic" wx:if="{{vpAcousticText}}">{{vpAcousticText}}</text>
+      <text class="vp-info" wx:if="{{vpLocalSize}}">本地 xlsx：{{vpLocalSize}}</text>
+
+      <!-- v42：判定数据已移到主页面；分析完本弹窗自动关闭 -->
+      <text class="vp-info" wx:if="{{!vpBaseCapturing}}">上传或录完会自动分析，弹窗随即关闭；速度与判定结果在主页面「唱法分析」卡。</text>
+
+      <view class="vp-btns">
+        <button class="btn btn-primary" wx:if="{{vpStage == 'done'}}" bindtap="onVpOpenExcel">打开 Excel</button>
+        <button class="btn btn-outline" wx:if="{{vpStage == 'done'}}" bindtap="onVpBaseline">存为个人基线</button>
+        <button class="btn btn-gray" bindtap="onVpReset">重置</button>
+      </view>
+      <text class="vp-foot">三个工作表：频谱矩阵 / 元数据 / 频带频率表；元数据含识别结果、纠正前标注、纠错动作与三维度口径。真声/假声称「声区判断」，强混/弱混称「音色倾向（启发式估计）」——混声不是独立声带机制，高喉位为间接代理、非直接测量。声带轴为厚/薄二值，stiff 只是薄模式的绷紧型显示标签：文献里纵向刚度主要控制 F0 与声门流幅度、对谱形影响小，端侧没有刚度专属谱代理，故不设独立刚度判据；F0 已退出判别，只作分层索引，不用绝对音域跨人判声区。四类个人基准可选，只作句级排序加成，不进单字判定。喉位不参与硬判定；起音边界模糊、辅音起头、厚薄重叠区会诚实返回无法判定，不强行给类别。识别不是分类准确率，老师可保持原标注。本版自动识别素材原生采样率与位深，就用多少的：小程序录音固定 48kHz/16bit（微信录音帧平台限制），上传 wav 读文件头（16/24/32bit 与任意采样率），不重采样、不改位深，落盘素材 wav 同规格；裸 .pcm 无文件头只能按 16bit/48k 假设并标注。不同规格的谱矩阵不能混算，按元数据 sampleRate / fMax_Hz / fft_bin_hz_v77 分组。回听播放器仍用 16bit wav 保证真机兼容。文件在手机本地，清缓存会没，记得及时转发到电脑。</text>
+      <button class="btn btn-gray modal-cancel" bindtap="onVpCancel">关闭</button>
+    </view>
+  </view>
+
+  <!-- 唱法选择弹窗 -->
+  <view class="modal-mask" wx:if="{{voiceModal}}" bindtap="onVoiceCancel">
+    <view class="modal-box" catchtap="onVoiceNoop">
+      <text class="modal-title">要判定什么唱法</text>
+      <text class="modal-sub">选完自动录 3 秒「一二三」对齐，然后开唱一句（≤10 秒）</text>
+      <view class="freq-list">
+        <view wx:for="{{voiceTypes}}" wx:key="key" class="freq-item"
+              data-k="{{item.key}}" bindtap="onVoiceChoose">
+          <text class="freq-main">{{item.label}}</text>
+          <text class="freq-sub">{{item.desc}}</text>
+        </view>
+      </view>
+      <button class="btn btn-gray modal-cancel" bindtap="onVoiceCancel">取消</button>
+    </view>
   </view>
 
   <!-- 急吸急呼档位弹窗：选完才开录/切段，档位写入 CSV target_hz 列 -->

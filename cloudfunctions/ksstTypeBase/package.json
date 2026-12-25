@@ -1,0 +1,9 @@
+{
+  "name": "ksstTypeBase",
+  "version": "1.0.0",
+  "description": "KSST 个人基准云端库：四类锚点＋频段均值的列表/取回/保存/删除",
+  "main": "index.js",
+  "dependencies": {
+    "wx-server-sdk": "~2.6.3"
+  }
+}

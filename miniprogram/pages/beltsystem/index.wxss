@@ -258,7 +258,10 @@ button[disabled], .export-btn[disabled] { background: #cccccc; color: #ffffff; }
   font-size: 20rpx; color: #9aabaa;
 }
 .jump { color: #3f6f70; }
-.pan-row { display: flex; align-items: center; gap: 18rpx; }
+/* ★ v79 翻页/回到最新独占一行，不再与 X 轴说明、音高区抢同一行 */
+.chart-footer { flex-wrap: wrap; }
+.pan-row { display: flex; align-items: center; gap: 18rpx; width: 100%;
+  justify-content: flex-end; padding-top: 4rpx; }
 .pan-row .jump { font-size: 24rpx; }
 
 /* ---------- 判定结果 / 逐段染色 ---------- */
@@ -346,3 +349,197 @@ image { border-radius: 10rpx; }
   min-height: 56rpx; line-height: 56rpx; box-sizing: border-box;
 }
 .pill-on { background: #3f6f70; color: #ffffff; border-color: #3f6f70; }
+
+
+/* ---------- v34 唱法判定：沿用 v25 卡片语言（16rpx 圆角 / 六档字号 / 墨绿主色） ---------- */
+.voice-hint  { display: block; font-size: 24rpx; color: #3f6f70; line-height: 1.6; margin-top: 8rpx; }
+.voice-align { display: block; font-size: 20rpx; color: #3f6f70; line-height: 1.6; margin-top: 4rpx; }
+.voice-sum   { display: block; font-size: 20rpx; color: #9aabaa; margin: 4rpx 0 12rpx; }
+.spec-canvas { width: 100%; height: 200rpx; display: block; }
+.voice-axis-row { display: flex; justify-content: space-between; align-items: center; margin: 8rpx 0 0; }
+.voice-cur  { font-size: 28rpx; color: #3f6f70; font-weight: bold; }
+.voice-axis-note { font-size: 18rpx; color: #9aabaa; }
+.voice-slider { width: 100%; margin: 0 0 8rpx; }
+.voice-tend { display: block; font-size: 20rpx; color: #3f6f70; line-height: 1.6; margin-bottom: 12rpx; }
+.voice-issues-title { display: block; font-size: 24rpx; color: #333333; font-weight: 600; margin-bottom: 8rpx; }
+.voice-issue { display: flex; align-items: flex-start; gap: 12rpx; padding: 12rpx 16rpx;
+  border-radius: 10rpx; background: #f7f9f8; border: 1rpx solid #e6eceb; margin-bottom: 8rpx; }
+.voice-bad  { background: #fdf0ee; border-color: #f0d3cd; }
+.voice-warn { background: #fbf6e9; border-color: #ecdfbc; }
+.voice-issue-t { flex: 0 0 76rpx; font-size: 24rpx; color: #3f6f70; font-weight: 600; }
+.voice-issue-w { flex: 1; font-size: 20rpx; color: #333333; line-height: 1.5; }
+.voice-empty { font-size: 24rpx; color: #3f6f70; padding: 12rpx 0; }
+.voice-foot { display: block; font-size: 18rpx; color: #9aabaa; line-height: 1.5; margin-top: 12rpx; }
+
+
+/* ---------- v35 频谱侦错模式 ---------- */
+.voice-head { display: flex; justify-content: space-between; align-items: center; }
+.voice-debug-btn { flex: 0 0 auto; font-size: 20rpx; color: #3f6f70; line-height: 48rpx;
+  padding: 0 16rpx; border: 1rpx solid #e6eceb; border-radius: 10rpx; background: #f7f9f8; }
+.voice-debug-on { background: #3f6f70; color: #ffffff; border-color: #3f6f70; }
+.voice-dev-track { position: relative; width: 100%; height: 14rpx; margin: 8rpx 0 0;
+  background: #eef2f1; border-radius: 8rpx; overflow: hidden; }
+.voice-dev-bar { position: absolute; top: 0; height: 100%; background: #c45646; opacity: 0.85; }
+.voice-dev-issues { margin-top: 16rpx; border-top: 1rpx solid #e6eceb; padding-top: 12rpx; }
+.voice-dev-title { display: block; font-size: 24rpx; color: #333333; font-weight: 600; margin-bottom: 8rpx; }
+.voice-dev-ok { font-size: 24rpx; color: #3f6f70; padding: 8rpx 0; }
+.voice-dev-item { display: flex; align-items: flex-start; gap: 12rpx; padding: 12rpx 16rpx;
+  border-radius: 10rpx; background: #fdf0ee; border: 1rpx solid #f0d3cd; margin-bottom: 8rpx; }
+.voice-dev-t { flex: 0 0 76rpx; font-size: 24rpx; color: #c45646; font-weight: 600; }
+.voice-dev-body { flex: 1; display: flex; flex-direction: column; }
+.voice-dev-w { font-size: 20rpx; color: #333333; line-height: 1.5; }
+.voice-dev-b { font-size: 18rpx; color: #9a6a60; line-height: 1.5; margin-top: 2rpx; }
+
+
+/* ---------- v36 声音指纹采集（同页弹窗，纯本地） ---------- */
+.vp-box { max-height: 82vh; overflow-y: auto; }
+.vp-label { display: block; font-size: 22rpx; color: #9aabaa; line-height: 1.6; margin: 12rpx 0 8rpx; }
+.vp-types { display: flex; flex-wrap: wrap; gap: 8rpx; }
+.vp-type { flex: 1; min-width: 120rpx; text-align: center; min-height: 56rpx; line-height: 56rpx;
+  font-size: 24rpx; color: #3f6f70; background: #f7f9f8;
+  border: 1rpx solid #e6eceb; border-radius: 10rpx; box-sizing: border-box; }
+.vp-on { background: #3f6f70; color: #ffffff; border-color: #3f6f70; }
+/* ★ v73 四类个人基准按钮三态：白（未采）/ 红（录制中）/ 绿（已存）
+   v74：文字恒为唱法名，最多前缀一个 ●/✓；nowrap + 省略号兜底小按钮不变形。 */
+/* ★ v75 采样中提示条：与正式录区互斥，避免「红色按钮跳到下面」的错觉 */
+.vp-cap-tip { margin: 6rpx 0 10rpx; padding: 10rpx 12rpx; border-radius: 10rpx;
+  background: #fdeeee; border: 1rpx solid #f3c9c9; }
+.vp-cap-tip text { font-size: 22rpx; line-height: 1.5; color: #b34a4a; }
+.vp-base-idle, .vp-base-rec, .vp-base-done {
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 0 4rpx; }
+.vp-base-idle { background: #ffffff; color: #3f6f70; border-color: #d8e2e0; }
+.vp-base-rec { background: #e35d5d; color: #ffffff; border-color: #e35d5d; font-weight: 600; }
+.vp-base-done { background: #3f9d6a; color: #ffffff; border-color: #3f9d6a; font-weight: 600; }
+.vp-note { margin-bottom: 8rpx; }
+.vp-btns { display: flex; gap: 8rpx; margin-bottom: 8rpx; }
+.vp-btns .btn { flex: 1; min-width: 0; }
+.vp-hint { display: block; font-size: 22rpx; color: #3f6f70; line-height: 1.6; margin: 8rpx 0; }
+.vp-info { display: block; font-size: 20rpx; color: #9aabaa; line-height: 1.6; margin: 4rpx 0; }
+.vp-foot { display: block; font-size: 18rpx; color: #9aabaa; line-height: 1.6; margin: 8rpx 0; }
+
+
+/* ---------- v37 识别结果 / 纠错 ---------- */
+.vp-rec { border-radius: 10rpx; padding: 12rpx 16rpx; margin: 8rpx 0; border: 1rpx solid #e6eceb; }
+.vp-rec-ok { background: #f1f8f5; border-color: #cddedb; }
+.vp-rec-warn { background: #fff6e8; border-color: #f0d9a8; }
+.vp-rec-t { display: block; font-size: 24rpx; font-weight: bold; color: #3f6f70; line-height: 1.6; }
+.vp-rec-warn .vp-rec-t { color: #b8761f; }
+.vp-rec-w { display: block; font-size: 18rpx; color: #9aabaa; line-height: 1.6; margin-top: 4rpx; }
+.vp-dev { border-top: 1rpx solid #e6eceb; margin: 8rpx 0; padding-top: 4rpx; }
+.vp-dev-item { background: #fff6e8; border-radius: 10rpx; padding: 10rpx 14rpx; margin-bottom: 8rpx; }
+.vp-dev-t { display: block; font-size: 22rpx; font-weight: bold; color: #b8761f; }
+.vp-dev-w { display: block; font-size: 18rpx; color: #8a7b62; line-height: 1.5; margin-top: 2rpx; }
+.vp-dev-b { display: block; font-size: 18rpx; color: #9aabaa; line-height: 1.5; margin-top: 2rpx; }
+
+
+/* ---------- v39 唱法识别内嵌频谱视图 ---------- */
+.vp-spec { border-top: 1rpx solid #e6eceb; margin-top: 12rpx; padding-top: 8rpx; }
+.vp-spec-hint { display: block; font-size: 18rpx; color: #9aabaa; line-height: 1.6; margin: 4rpx 0 8rpx; }
+.vp-spec-foot { display: block; font-size: 18rpx; color: #9aabaa; line-height: 1.6; margin: 4rpx 0 8rpx; }
+
+
+/* ---------- v40 唱法识别频谱：主页面独立卡片 ---------- */
+.vp-spec-card { padding: 16rpx; box-sizing: border-box; }
+.vp-spec-card .spec-canvas { height: 220rpx; margin: 4rpx 0 0; }
+
+
+/* ---------- v41 声波时间轴 ---------- */
+.vp-wave-wrap { position: relative; width: 100%; height: 96rpx; margin: 4rpx 0 8rpx;
+  border-radius: 10rpx; overflow: hidden; background: #f7f9f8; }
+.vp-wave-canvas { width: 100%; height: 96rpx; display: block; }
+
+/* ---------- v42 主页面唱法分析卡 / 触摸声波条 ---------- */
+.vp-ana-card { padding: 16rpx; box-sizing: border-box; }
+.vp-wave-wrap { touch-action: none; }
+
+
+/* ---------- v43 播放按钮 / 实时诊断 ---------- */
+.vp-timeline-row { display: flex; align-items: center; gap: 8rpx; }
+.vp-play-btn { flex: 0 0 56rpx; height: 96rpx; line-height: 96rpx; text-align: center;
+  border-radius: 10rpx; background: #3f6f70; color: #ffffff; font-size: 26rpx; }
+.vp-play-on { background: #c45646; }
+.vp-timeline-row .vp-wave-wrap { flex: 1; min-width: 0; width: auto; }
+.vp-now { display: block; font-size: 20rpx; color: #3f6f70; line-height: 1.6; margin: 4rpx 0 8rpx; }
+.vp-play-diag { display: block; font-size: 18rpx; color: #9aabaa; line-height: 1.6; margin: 4rpx 0 8rpx; }
+/* v50 逐音判定表格：整表横滚，列宽固定，行高统一 */
+.spec-out-info { display: block; font-size: 24rpx; color: #3f6f70; margin: 8rpx 0 2rpx; line-height: 1.4; }
+.spec-out-dev { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  font-size: 22rpx; color: #a3802c; background: #fbf5e8;
+  border-left: 4rpx solid #c9a94f; padding: 8rpx 10rpx; margin: 4rpx 0 8rpx;
+  border-radius: 6rpx; line-height: 1.45; word-break: break-all;
+  /* ★ v58 固定两行高度 + 溢出截断：有无错误、文字长短都不改变版面高度，播放时不跳 */
+  height: 80rpx; box-sizing: border-box; overflow: hidden; }
+.vp-hp-row { display: flex; flex-direction: row; align-items: center; justify-content: space-between; margin: 8rpx 0; }
+.vp-hp-row .vp-hint { flex: 1; min-width: 0; }
+.vp-meta-row { display: flex; flex-direction: row; gap: 8rpx; }
+.vp-meta-row .vp-note { flex: 1; min-width: 0; }
+.vp-debug-fixed { font-size: 20rpx; color: #3f6f70; padding: 4rpx 10rpx; background: #eef4f2; border-radius: 8rpx; }
+.vp-table { width: 100%; white-space: nowrap; margin: 8rpx 0 12rpx; }
+.vp-table-inner { display: inline-block; min-width: 100%; }
+.vp-tr { display: flex; flex-direction: row; align-items: stretch; border-bottom: 1rpx solid #e8eeec; min-height: 52rpx; }
+.vp-th { background: #f2f7f5; border-radius: 8rpx 8rpx 0 0; min-height: 44rpx; }
+.vp-th .vp-td { color: #3f6f70; font-size: 20rpx; font-weight: bold; }
+.vp-td { display: flex; flex-direction: column; justify-content: center; flex-shrink: 0;
+  font-size: 20rpx; color: #556; padding: 6rpx 8rpx; box-sizing: border-box;
+  border-right: 1rpx solid #eef2f0; line-height: 1.35; }
+/* ★ v58 列宽重分配：最左「音/时段」借出 42rpx 给「起音」(+38) 与「声带」(+14)。
+   「不可判定」4 字需 ≥96rpx（20rpx×4 + 16rpx padding），旧 80rpx 必然溢出到下一列。
+   总宽 706→714rpx（+8），横滚幅度几乎不变；窄列 overflow:hidden 兜底防重叠。 */
+.vp-c-no { width: 118rpx; } .vp-c-on { width: 118rpx; } .vp-c-tk { width: 104rpx; }
+.vp-c-ly { width: 96rpx; } .vp-c-air { width: 100rpx; } .vp-c-st { width: 178rpx; border-right: none; }
+.vp-c-on, .vp-c-tk, .vp-c-ly, .vp-c-air { overflow: hidden; }
+.vp-tr-ok { background: #fff; }
+.vp-tr-bad { background: #fff6e8; }
+.vp-no { font-size: 20rpx; color: #3f6f70; font-weight: bold; }
+.vp-time { font-size: 18rpx; color: #9aabaa; }
+.vp-bands { font-size: 16rpx; color: #b08040; white-space: normal; }
+.vp-tr-bad .vp-c-st { color: #b06a20; }
+
+
+/* ---------- v44 三维度结论 ---------- */
+.vp-dims { background: #f4f8f7; border: 1rpx solid #dce8e5; border-radius: 10rpx;
+  padding: 12rpx 16rpx; margin: 8rpx 0; }
+.vp-dims-t { display: block; font-size: 24rpx; color: #3f6f70; line-height: 1.6; }
+.vp-dims-l { display: block; font-size: 20rpx; color: #33474a; line-height: 1.6; }
+.vp-dims-s { display: block; font-size: 18rpx; color: #7a8a88; line-height: 1.6; }
+
+/* ★ v67 规则 / 基准占比滑条 */
+.vp-weight { margin: 12rpx 0 8rpx; padding: 10rpx 12rpx; background: #f4f8f7; border-radius: 10rpx; }
+.vp-weight-t { display: block; font-size: 24rpx; color: #2f5f60; font-weight: 600; margin-bottom: 4rpx; }
+.vp-weight-slider { width: 100%; margin: 4rpx 0; }
+.vp-weight-s { display: block; font-size: 20rpx; color: #8a9c9b; line-height: 1.5; }
+
+/* ★ v69 云端基准库 */
+.vp-cloud-row { margin: 8rpx 0; padding: 8rpx 10rpx; background: #f4f8f7; border-radius: 10rpx; }
+.vp-cloud-t { display: block; font-size: 21rpx; color: #2f5f60; line-height: 1.6; margin-bottom: 4rpx; }
+.vp-cloud-row .vp-btns { margin-bottom: 0; }
+
+/* ★ v79 即时音高曲线：两行固定结构，独立于进度条那一行 */
+.lg-pitch { color: #8054c7; }
+.pitch-box { margin-top: 10rpx; padding: 8rpx 10rpx; border-radius: 10rpx;
+  background: #f7f4fc; }
+.pitch-line { display: flex; align-items: center; justify-content: space-between;
+  min-height: 34rpx; }
+.pitch-line-2 { margin-top: 4rpx; }
+.pitch-hint { margin-top: 6rpx; padding: 8rpx 10rpx; border-radius: 10rpx;
+  background: #fdf6ec; color: #9a7a45; font-size: 20rpx; }
+.pitch-now { font-size: 22rpx; color: #6a42b3; font-weight: 600;
+  flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pitch-align { font-size: 20rpx; color: #9b8bb5; flex: 1; }
+.pitch-stop, .pitch-open { font-size: 20rpx; flex-shrink: 0;
+  padding: 4rpx 12rpx; border: 1rpx solid #d9c9f2; border-radius: 8rpx; margin-left: 10rpx; }
+.pitch-stop { color: #8054c7; }
+.pitch-open { color: #ffffff; background: #8054c7; border-color: #8054c7; }
+.pitch-go { font-size: 20rpx; color: #c2653a; flex-shrink: 0; margin-left: 8rpx; }
+
+/* v87 声学画像：旁路佐证文本，等宽多行，不影响既有两行版面 */
+.vp-acoustic { display:block; margin:8rpx 0; padding:10rpx 12rpx; background:#f4f7f6; border-left:4rpx solid #8a6ab2; border-radius:6rpx; color:#4a5d5c; font-size:22rpx; line-height:1.55; white-space:pre-line; }
+
+/* v88 方案②：SG 保形平滑旁路佐证行 + 图例 */
+.sg-hint { display:block; margin:6rpx 0; padding:8rpx 10rpx; background:#f2f6fa; border-left:4rpx solid #5a7d9e; border-radius:6rpx; color:#4a5d6c; font-size:21rpx; line-height:1.5; }
+.lg-sg { color:#5a7d9e; }
+
+/* v89 音名标注行：独立于既有两行，不与「跳到最新」同排 */
+.pitch-line-3 { margin-top:4rpx; }
+.pitch-label-toggle { color:#5d4684; font-size:21rpx; padding:4rpx 10rpx; background:#f3eefb; border-radius:6rpx; flex-shrink:0; }
+.pitch-label-last { flex:1; min-width:0; margin-left:10rpx; color:#8b8298; font-size:20rpx; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
