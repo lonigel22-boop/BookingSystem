@@ -55,10 +55,7 @@
   "sitemapLocation": "sitemap.json",
   "lazyCodeLoading": "requiredComponents",
   "usingComponents": {
-    "ec-canvas": "components/echarts-for-weixin-master/ec-canvas/ec-canvas",
     "van-button": "miniprogram_npm/@vant/weapp/button/index",
-    "van-grid": "miniprogram_npm/@vant/weapp/grid/index",
-    "van-grid-item": "miniprogram_npm/@vant/weapp/grid-item/index",
     "van-dropdown-menu": "@vant/weapp/dropdown-menu/index",
     "van-dropdown-item": "@vant/weapp/dropdown-item/index",
     "van-tab": "@vant/weapp/tab/index",
