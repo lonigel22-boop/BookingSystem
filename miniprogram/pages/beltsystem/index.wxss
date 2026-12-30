@@ -92,6 +92,8 @@ page { background: #f5f5f5; color: #333333; }
 }
 .btn-primary { background: #3f6f70; color: #ffffff; }
 .btn-red     { background: #e05a4f; color: #ffffff; }
+/* v91 继续记录 */
+.btn-green   { background: #3f8f6f; color: #ffffff; }
 .btn-outline { background: #ffffff; border-color: #cddedb; color: #3f6f70; }
 button[type="primary"], .primary-btn, .export-btn, .submit-btn,
 .van-button--primary { background: #3f6f70; border-color: #3f6f70; color: #ffffff; }

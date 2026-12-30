@@ -99,16 +99,16 @@
     <!-- ★ v79 音高区独立于 chart-footer（不再与「跳到最新」挤同一行），两行固定结构 -->
     <view class="pitch-box">
       <view class="pitch-line">
-        <text class="pitch-now">{{pitchOn ? pitchNowText : '🎵 音高曲线未开'}}</text>
-        <text class="pitch-open" wx:if="{{!pitchOn}}" bindtap="onPitchStart">开启音高</text>
+        <text class="pitch-now">{{pitchOn ? pitchNowText : (pitchFrozen ? pitchFrozenText : '🎵 音高曲线未开')}}</text>
+        <text class="pitch-open" wx:if="{{!pitchOn && !paused && !segEnded}}" bindtap="onPitchStart">开启音高</text>
         <text class="pitch-stop" wx:if="{{pitchOn}}" bindtap="onPitchStop">关闭音高</text>
       </view>
       <view class="pitch-line pitch-line-2">
-        <text class="pitch-align">{{pitchOn ? pitchAlignText : '同启近似 · 可随时开启或关闭'}}</text>
+        <text class="pitch-align">{{pitchOn ? pitchAlignText : (pitchFrozen ? pitchFrozenHint : '同启近似 · 可随时开启或关闭')}}</text>
         <text class="pitch-go" wx:if="{{pitchNeedAuth}}" bindtap="onPitchOpenSetting">去开启麦克风权限</text>
       </view>
     </view>
-    <view class="pitch-line pitch-line-3" wx:if="{{pitchOn}}">
+    <view class="pitch-line pitch-line-3" wx:if="{{pitchOn || pitchFrozen}}">
       <text class="pitch-label-toggle" bindtap="onPitchLabelToggle">{{pitchLabelOn ? '🏷 音名标注：开（跳音 / 每3s）' : '🏷 音名标注：关'}}</text>
       <text class="pitch-label-last">{{pitchLabelLast}}</text>
     </view>
@@ -156,8 +156,8 @@
     </view>
 
     <view class="ctrl-row">
-      <button class="btn btn-red" wx:if="{{recording}}" bindtap="toggleRecord">停止记录</button>
-      <button class="btn btn-primary" bindtap="finishTrial">{{judgeOn ? '结束并出结果' : '结束本段'}}</button>
+      <button class="btn {{paused ? 'btn-green' : 'btn-red'}}" wx:if="{{recording && !segEnded}}" bindtap="toggleRecord">{{paused ? '继续记录' : '暂停记录'}}</button>
+      <button class="btn btn-primary" disabled="{{segEnded}}" bindtap="finishTrial">{{judgeOn ? '结束并出结果' : '结束本段'}}</button>
       <button class="btn btn-outline" bindtap="exportExcel">导出 CSV</button>
     </view>
     <view class="ctrl-row">

@@ -3060,6 +3060,8 @@ Page({
     currentForce: '0', unit: 'counts',
     absForce: '--', absUnit: 'ΔR counts', absOk: false, absHint: '',
     recording: false, calibrating: false,
+    /* ★ v91 暂停/结束态：暂停可继续，结束本段后必须先清空才能再记录 */
+    paused: false, segEnded: false,
     frameCount: 0, frameHz: '0.0', expectHz: 160, recSec: '0',
     lagHint: '', mtuHint: '', perfHint: '', sgHint: '',
     peak: '0', average: '0', baseline: '--', tareText: '--', slope: '--',
@@ -3125,6 +3127,8 @@ Page({
     vpCloudMismatch: '',
     /* ★ v78 即时音高曲线（唱歌模式自动开话筒；曲线只显示不判定） */
     pitchOn: false, pitchNowText: '', pitchAlignText: '', pitchHint: '', pitchNeedAuth: false,
+    /* ★ v90 冻结态：停止记录/结束本关后保留已采轨迹供回看，与「关闭音高」彻底清场分开 */
+    pitchFrozen: false, pitchFrozenText: '', pitchFrozenHint: '',
     pitchLabelOn: true, pitchLabelLast: '',
     vpFoldLabel: 'stiff＝薄模式的绷紧型显示标签（不进硬判定；基频已退出判别）'
   },
@@ -3139,6 +3143,10 @@ Page({
   _winT0: 0, _touchX: null, _touchT0: 0, _touchY: null,
   _lastUi: 0, _hzMark: 0, _hzCount: 0, _hzVal: 0,
   _recStartWall: 0, _analysis: null, _baseline: null,
+  /* ★ v91 暂停记账：固件 seq 时间轴不停，恢复时把暂停段从【入库 t】里扣掉，
+     保证 _frames 时间轴连续；wall_ms 仍记真实墙钟，诊断用 tBase 原值不受影响。 */
+  _pauseSkipT: 0, _pauseLastDevT: null /* 暂停前最后入库点的设备时刻 */, _pauseActive: false,
+  _pauseResumePending: false, _pauseAtWall: 0,
   _segId: 0, _segStartT: 0, _segLog: [], _segStartPending: false,
   _tOrigin: 0,          // 旧格式兼容：本次录制第一帧墙钟，把 t 变成相对毫秒
   _shortHead: 0,        // _shortBuf 的过期头指针（避免高帧率下每点 shift）
@@ -3199,6 +3207,9 @@ Page({
     hpX: 0, hpY: 0,  /* ★ v83 25Hz 连续高通状态（零分配） */
     holdF0: 0, holdT: 0, holdN: 0,  /* ★ v83 置信保持 */
     med: [], ema: 0, jumpN: 0,      /* ★ v83 中值 / EMA / 大跳计数 */
+    /* ★ v92 录音时长续接：平台 duration 最大 600000ms，到点自动 stop，
+       故到点后自动续录；recGen 与代次守卫一起防止手动停掉后误续录。 */
+    recGen: 0, restartAt: 0, restarts: 0, pauseHadPitch: false,
     pumpTimer: null }, /* ★ v83 独立 DSP 时钟句柄 */
 
   PAD_L: 16, PAD_R: 16,
@@ -3335,7 +3346,8 @@ Page({
       judgeOn: false, absOk: false, absHint: '', absForce: '--',
       segId: 0, segLog: [], segLogText: '',
       baseline: '--', tareText: '--', ampRef: '未校准', calCycles: 0,
-      recording: false, calibrating: false, frameCount: 0, recSec: '0',
+      recording: false, calibrating: false, paused: false, segEnded: false,
+      frameCount: 0, recSec: '0',
       verdict: '', verdictTitle: '', verdictDetail: '',
       judged: false, segList: [], segSummary: '', previewHint: '',
       stepHint: '第 2 步：把腰带平放桌面，不要受力，点「归零」'
@@ -3723,14 +3735,16 @@ Page({
       P.hpX = 0; P.hpY = 0
       P.holdF0 = 0; P.holdT = 0; P.holdN = 0
       P.med = []; P.ema = 0; P.jumpN = 0
+      P.recGen = gen; P.restartAt = 0; P.restarts = 0
       /* 同启近似：起点取启动瞬间的腰带时间轴，之后按累计样本数推进。
          帧回调不严格等间隔，绝不按回调次数估时间。 */
       P.t0 = this._frames.length ? this._frames[this._frames.length - 1].t : 0
-      try { this._ensureRecorder().start(this._recOpts()) }
+      try { this._ensureRecorder().start(this._pitchRecOpts()) }
       catch (e) { this._pitchStop(); return }
       if (this._pitch) { this._pitch.labelCache = null }
     this.setData({ pitchOn: true, pitchNowText: '🎵 等待声音…', pitchLabelLast: '',
-        pitchAlignText: '同启近似（未做脉冲校准）', pitchHint: '', pitchNeedAuth: false })
+        pitchAlignText: '同启近似（未做脉冲校准）', pitchHint: '', pitchNeedAuth: false,
+        pitchFrozen: false, pitchFrozenText: '', pitchFrozenHint: '' })
       /* ★ v83 DSP 独立时钟：与 10Hz 图表/绘制循环彻底分开 */
       this._pitchClockStart()
     })
@@ -3745,13 +3759,87 @@ Page({
     P.pts = []; P.bucket = []; P.last = null; P.dirty = true
     P.holdF0 = 0; P.holdT = 0; P.holdN = 0
     P.med = []; P.ema = 0; P.jumpN = 0; P.hpX = 0; P.hpY = 0
+    P.pauseHadPitch = false
     if (this._pitch) { this._pitch.labelCache = null }
     this.setData({ pitchOn: false, pitchNowText: '', pitchAlignText: '', pitchHint: '', pitchLabelLast: '',
-      pitchNeedAuth: false }, () => this.drawChart())
+      pitchNeedAuth: false, pitchFrozen: false, pitchFrozenText: '', pitchFrozenHint: '' },
+      () => this.drawChart())
   },
+  /* ══════════════════ PITCH_FREEZE_BEGIN (v90) ══════════════════
+     ★ 停止记录 / 结束本关：只停话筒与 DSP 时钟，保留已采轨迹供回看。
+       与 _pitchStop 的区别：_pitchStop 用于「关闭音高」/切唱法链路/重置，是彻底清场，
+       避免 pts 串到下一句；_pitchFreeze 只在腰带时间轴不变的同一段内冻结。
+     ★ P.pts 与 labelCache 原样保留 → _drawPitch 靠 pitchFrozen 继续画右轴、曲线与音名标注；
+       跳到最新 / ◀▶ / 切 X 轴档位都还能重绘。真要重录点「开启音高」，_pitchStart 会清空。 */
+  _pitchFreeze(kind) {
+    const P = this._pitch
+    if (!P) return
+    if (!P.on && !this.data.pitchFrozen) return   /* 本来就没开，别造空冻结态 */
+    const pause = kind === 'pause'
+    P.gen = (P.gen || 0) + 1                      /* 作废在途授权 / 帧回调 */
+    this._pitchClockStop()                         /* 停独立 20Hz DSP 时钟 */
+    if (P.on) { P.on = false; try { this._ensureRecorder().stop() } catch (e) {} }
+    /* 只清运行态，轨迹与标注缓存一律保留 */
+    P.bucket = []; P.last = null
+    P.holdF0 = 0; P.holdT = 0; P.holdN = 0
+    P.med = []; P.ema = 0; P.jumpN = 0
+    const n = P.pts.length
+    this.setData({
+      pitchOn: false, pitchNowText: '', pitchAlignText: '', pitchHint: '', pitchNeedAuth: false,
+      pitchFrozen: n > 0,
+      pitchFrozenText: n > 0 ? ('🎵 音高曲线已' + (pause ? '暂停' : '冻结') + '（' + n + ' 点，可回看）') : '',
+      pitchFrozenHint: n > 0
+        ? (pause ? '已暂停 · 点「继续记录」恢复音高' : '本段已结束 · 曲线保留，清空本段后再录')
+        : ''
+      /* pitchLabelLast 不清：音名标注继续显示在冻结曲线上 */
+    }, () => this.drawChart())
+  },
+  /* ══════════════════ PITCH_RESUME_BEGIN (v91) ══════════════════
+     ★ 「继续记录」用：暂停后接着原轨迹继续采，不清 P.pts / labelCache。
+       腰带侧 _pauseSkipT 已把暂停段从入库时间轴扣掉，这里把音高时间锚
+       重设到「最后一个音高点 + 一个正常点距」，两段曲线在图上自然接上。
+       话筒与 DSP 时钟重新起，代次守卫同样生效。 */
+  _pitchResume() {
+    const P = this._pitch, C = PITCH_CFG
+    if (!P) return
+    if (this._vp.stage === 'rec' || this._vp.stage === 'cal' ||
+        this._voice.stage === 'cal' || this._voice.stage === 'sing') return
+    const lastT = P.pts.length ? P.pts[P.pts.length - 1].t
+      : (this._frames.length ? this._frames[this._frames.length - 1].t : 0)
+    const stepMs = 1000 * C.outEvery * C.hop / C.sr
+    const gen = ++P.gen
+    this._ensureRecordAuth(() => {
+      if (gen !== P.gen) return
+      P.on = true
+      P.ring = new Float32Array(C.win + C.ringExtraHops * C.hop)
+      P.ringN = 0; P.carry = new Float32Array(PITCH_TAPS.length - 1)
+      P.tail = new Int16Array(0)
+      P.inN = 0; P.decN = 0; P.evalN = 0
+      P.bucket = []; P.last = null; P.dirty = true
+      P.hpX = 0; P.hpY = 0
+      P.holdF0 = 0; P.holdT = 0; P.holdN = 0
+      P.med = []; P.ema = 0; P.jumpN = 0
+      P.recGen = gen; P.restarts = 0; P.restartAt = 0; P.pauseHadPitch = false
+      /* 首点 t = P.t0 + (win - win/2)×1/sr，故反推 t0 让首点恰好落在 lastT+200ms */
+      P.t0 = lastT + stepMs - (C.win - C.win / 2) * (1000 / C.sr)
+      try { this._ensureRecorder().start(this._pitchRecOpts()) }
+      catch (e) { this._pitchFreeze('pause'); return }
+      this.setData({ pitchOn: true, pitchNowText: '🎵 等待声音…',
+        pitchAlignText: '同启近似（未做脉冲校准）', pitchHint: '', pitchNeedAuth: false,
+        pitchFrozen: false, pitchFrozenText: '', pitchFrozenHint: '' })
+      this._pitchClockStart()
+    })
+  },
+  /* PITCH_RESUME_END (v91) */
+
+  /* PITCH_FREEZE_END (v90) */
+
   /* ★ v79 关闭后常驻「开启音高」按钮，随时可重开，不必重选模式卡片 */
   onPitchStart() {
     if (this._pitch.on) return
+    if (this.data.paused || this.data.segEnded) {
+      wx.showToast({ title: this.data.paused ? '已暂停 · 点「继续记录」恢复音高' : '本段已结束，请先清空本段', icon: 'none', duration: 2500 }); return
+    }
     this._pitchStart()
     if (!this._pitch.on) wx.showToast({ title: '正在开启话筒…', icon: 'none' })
   },
@@ -3914,7 +4002,8 @@ Page({
   },
   _drawPitch(ctx, W, H, padT, plotH, t0, t1, padL, padR) {
     const P = this._pitch
-    if (!P || !P.on || !P.pts.length) return
+    /* ★ v90：冻结态（pitchFrozen）虽已关话筒，轨迹仍要画出来 */
+    if (!P || (!P.on && !this.data.pitchFrozen) || !P.pts.length) return
     const C = PITCH_CFG, x0 = padL, x1 = W - padR
     ctx.save()
     /* 右轴：半音刻度 + 音名网格（C2~C6），与左轴 kg 完全独立 */
@@ -4015,6 +4104,8 @@ Page({
     const cur = {
       n: this._frames.length,
       p: P && P.pts ? P.pts.length : 0,
+      /* ★ v92：maxPts 裁剪后长度恒定，必须再加末点时间戳才能继续判脏重绘 */
+      pLastT: P && P.pts && P.pts.length ? P.pts[P.pts.length - 1].t : 0,
       span: this.data.spanSec || 0,
       yLo: this._yLo, yHi: this._yHi,
       cursor: V && V.stage === 'done' ? V.cursor : -1,
@@ -4208,6 +4299,19 @@ Page({
      只在包末点（或旧格式单帧）允许刷 UI，取到的永远是最新采样。 */
   ingestPoint(R, t, wall, bb, absKg, allowUi) {
     if (!isFinite(R)) return
+    /* ★ v91 暂停记账：t 是固件 seq 重建的设备时间，暂停期间照常推进。
+       暂停中只记最后设备时刻；恢复首帧把它与当前设备时刻之差累加进 skip，
+       后续入库 t 一律减 skip —— _frames / 判定 / 图表 / 音高锚拿到连续时间轴。 */
+    const tDev = t
+    if (this._pauseResumePending) {
+      /* skip = 恢复首帧设备时刻 −「暂停前最后入库点的下一点」本该在的设备时刻。
+         减掉后 tIn 恰好接上暂停前的时间轴，不多一帧也不留大空洞。 */
+      if (this._pauseLastDevT !== null) {
+        this._pauseSkipT += Math.max(0, tDev - (this._pauseLastDevT + this._sampleDtMs * KEEP_DIV))
+      }
+      this._pauseResumePending = false
+    }
+    const tIn = tDev - (this._pauseSkipT || 0)
     if (bb !== null && bb !== undefined) this.applyB(bb)
     this._lastR = R
 
@@ -4241,10 +4345,12 @@ Page({
       this._shortHead = 0
     }
 
-    if (this.data.recording || this.data.calibrating) {
+    /* ★ v91 暂停 = 本段仍在（recording=true）但不入库，也不跑预览判定 */
+    if ((this.data.recording && !this.data.paused) || this.data.calibrating) {
+      this._pauseLastDevT = tDev   /* v91 暂停恢复的接续基准 */
       // 段起点待定：只在该段第一帧到达时补一次（显式布尔，不靠 t===0 猜）
-      if (this.data.recording && this._segId && this._segStartPending) {
-        this._segStartT = t
+      if (this.data.recording && !this.data.paused && this._segId && this._segStartPending) {
+        this._segStartT = tIn
         this._segStartPending = false
         const log = this._segLog.find(s => s.id === this._segId)
         if (log) log.t0 = t
@@ -4253,7 +4359,7 @@ Page({
       // 这样采样中途切模式 / 改 subject / 改 trial 都不会把前面的帧写串。
       // 无帧数上限：每一帧都入库，录多久由老师自己决定
       this._frames.push({
-        t, w: wall, R, kg, dR: R - base,
+        t: tIn, w: wall, R, kg, dR: R - base,
         mode: this.data.modeKey || '',
         purpose: this.data.purpose || '',
         subject: this.data.subject || 'S1',
@@ -4261,10 +4367,10 @@ Page({
         targetHz: this.data.freqHz || 0,
         segId: this._segId || 0,
         segStartT: this._segStartT || 0,
-        segT: (this._segStartT ? (t - this._segStartT) / 1000 : 0)
+        segT: (this._segStartT ? (tIn - this._segStartT) / 1000 : 0)
       })
       /* ★ v88 方案②：旁路保形平滑，O(11) 零分配，不写进帧对象、不进判定 */
-      sgPush(t, kg, 1000 / (this._expectHz || EFF_HZ))
+      sgPush(tIn, kg, 1000 / (this._expectHz || EFF_HZ))
       this.maybeLongHint()
       this._count++; this._sum += (RAW_DISPLAY ? (R - base) : kg)
       if ((RAW_DISPLAY ? (R - base) : kg) > this._peak) this._peak = (RAW_DISPLAY ? (R - base) : kg)
@@ -4604,6 +4710,7 @@ Page({
         this._hzVal = 0; this._hzCount = 0; this._connecting = false
         this.setData({
           connected: false, phase: 0, recording: false, calibrating: false,
+          paused: false, segEnded: false,
           currentForce: '0', frameHz: '0.0', lagHint: '', mtuHint: '', perfHint: '', sgHint: '', absForce: '--', absOk: false,
           modeIdx: -1, modeKey: '', modeLabel: '未选择', judgeOn: false,
           absHint: '', tareText: '--',
@@ -4826,6 +4933,9 @@ Page({
     if (this.data.calibrating) {
       wx.showToast({ title: '先完成个体校准', icon: 'none', duration: 2500 }); return
     }
+    if (this.data.segEnded) {
+      wx.showToast({ title: '本段已结束，请先点「清空本段」', icon: 'none', duration: 2500 }); return
+    }
     /* 监测录制中不允许切模式：判定内核按整段单一模式跑 */
     if (this.data.recording && !this.data.sampleMode) {
       wx.showToast({ title: '监测一段只判一个模式；想连续切换请勾「采样模式」', icon: 'none', duration: 3000 })
@@ -4971,7 +5081,7 @@ Page({
       wx.showToast({ title: r.cycles ? '校准完成' : '没读到静息呼吸，请重做', icon: 'none' })
       return
     }
-    if (this.data.recording) { wx.showToast({ title: '先结束当前记录', icon: 'none' }); return }
+    if (this.data.recording || this.data.segEnded) { wx.showToast({ title: this.data.segEnded ? '本段已结束，请先清空本段' : '先结束当前记录', icon: 'none' }); return }
     this._frames = []; this._peak = -Infinity; this._sum = 0; this._count = 0; sgReset()
     this._tOrigin = 0
     this.setData({ calibrating: true, stepHint: '可选：做 3 次自然静息呼吸，做完点「完成校准」（也可跳过）' })
@@ -4981,6 +5091,11 @@ Page({
   /* ---------- 开始 / 停止记录 ---------- */
   /* R0 在「就绪」时已冻结，这里不再重设，连做多关基线一致 */
   startTrial(m, judge, hz) {
+    /* ★ v91 开新段前把暂停记账与结束态清零（正常由 clearData 进入，这里兜底） */
+    this._pauseSkipT = 0; this._pauseLastDevT = null; this._pauseActive = false
+    this._pauseResumePending = false; this._pauseAtWall = 0
+    /* ★ v90 新一段腰带时间轴从 0 起，旧冻结轨迹必须清掉，避免串段重影 */
+    if (this._pitch && (this._pitch.on || this.data.pitchFrozen)) this._pitchStop()
     this._frames = []; sgReset(); this._lastLongHint = 0; this._confirmUntil = 0
     this._idleActRef = 0    // v31：重置后活动参考从 0 重新长
     this._idleHadAct = false // v31：重置后不认「之前做过动作」，静息段不误标红
@@ -5004,7 +5119,8 @@ Page({
           : '歌唱状态 · 只画曲线，不判定对错')
       : ('监测中：' + label + ' · 不标准的段会实时标橙/红' + suffix)
     this.setData({
-      recording: true, frameCount: 0, peak: '0', average: '0', recSec: '0',
+      recording: true, paused: false, segEnded: false,
+      frameCount: 0, peak: '0', average: '0', recSec: '0',
       canvasW: Math.max(this._viewW, 320), scrollLeft: 0,
       followHint: '自动跟随最新 · 视窗 ' + (this.data.spanSec || DEFAULT_SPAN) + 's',
       verdict: '', verdictTitle: '', verdictDetail: '',
@@ -5017,23 +5133,57 @@ Page({
       if (m.key === 'sing' && !this.data.sampleMode) this._pitchStart()
     })
   },
+  /* ══════════════════ PAUSE_RESUME_BEGIN (v91) ══════════════════
+     ★ 「暂停记录」：本段仍在（recording=true），但停图表循环、不入库、停音高话筒，
+       音高轨迹按 v90 冻结保留；再点一次「继续记录」从原处接着录，不新建段。
+       暂停段不进 _frames（见 ingestPoint 的 _pauseSkipT），故波形/判定/CSV 连续。 */
   toggleRecord() {
-    this._pitchStop()   /* ★ v78 停止记录即停音高，不留残留回调 */
+    if (this.data.segEnded) {
+      wx.showToast({ title: '本段已结束，请先点「清空本段」', icon: 'none', duration: 2500 }); return
+    }
     if (!this.data.recording) {
       wx.showToast({ title: '先点上方任一模式开始', icon: 'none', duration: 2500 }); return
     }
-    this.stopChartLoop()
+    if (!this.data.paused) {
+      /* → 暂停 */
+      this._pitch.pauseHadPitch = !!(this._pitch && this._pitch.on)
+      this._pitchFreeze('pause')
+      this.stopChartLoop()
+      this._pauseActive = true
+      this._pauseResumePending = false
+      this._pauseAtWall = Date.now()
+      this.setData({
+        paused: true,
+        stepHint: '记录已暂停 · 点「继续记录」恢复，或点「结束本段」收尾'
+      })
+      wx.showToast({ title: '记录已暂停（R0 保留）', icon: 'success' })
+      return
+    }
+    /* → 继续：恢复入库、图表循环与音高话筒，旧轨迹不清 */
+    const hadPitch = !!(this._pitch && (this._pitch.pauseHadPitch || this.data.pitchFrozen || this._pitch.pts.length))
+    if (this._pitch) this._pitch.pauseHadPitch = false
+    this._pauseActive = false
+    this._pauseResumePending = true
+    if (this._pauseAtWall) { this._recStartWall += Date.now() - this._pauseAtWall; this._pauseAtWall = 0 }
     this.setData({
-      recording: false,
-      stepHint: '记录已停止 · 点「结束并出结果」或「导出 CSV」'
-    })
-    wx.showToast({ title: '记录已停止（R0 保留）', icon: 'success' })
+      paused: false,
+      stepHint: '记录已继续 · 点「暂停记录」可再暂停，或点「结束本段」收尾'
+    }, () => { this.startChartLoop(); this.syncYAxis(); this.drawChart() })
+    if (hadPitch) this._pitchResume()
+    wx.showToast({ title: '继续记录', icon: 'success' })
   },
+  /* PAUSE_RESUME_END (v91) */
 
   finishTrial() {
-    this._pitchStop()   /* ★ v78 结束本关即停音高 */
+    if (this.data.segEnded) {
+      wx.showToast({ title: '本段已结束，请先点「清空本段」', icon: 'none', duration: 2500 }); return
+    }
+    this._pitchFreeze('finish') /* ★ v90 结束本关仍保留音高轨迹，直到清空或重新初始化 */
     if (!this._frames.length) { wx.showToast({ title: '没有记录数据', icon: 'none' }); return }
-    if (this.data.recording) { this.stopChartLoop(); this.setData({ recording: false }) }
+    /* ★ v91 结束 = 终止：不再入库、不再能继续，必须先「清空本段」才能开新记录 */
+    this._pauseActive = false; this._pauseResumePending = false; this._pauseLastDevT = null
+    this.stopChartLoop()
+    this.setData({ recording: false, paused: false, segEnded: true })
     // v17：判定模式保留已锁定的黄/红（只升不降）；纯记录模式才清空旧染色
     if (!this.data.judgeOn) {
       this._frames.forEach(f => { f.mark = ''; f.markWhy = ''; f.phase = '' })
@@ -5085,8 +5235,8 @@ Page({
         baselineInfo: info,
         segLogText: this.segLogText(),
         stepHint: (sample
-          ? '采样完成（' + this._segLog.length + ' 段）· 直接点「导出 CSV」，一份表已按段标好模式，不用手动拆'
-          : '歌唱状态已完成 · 只记录曲线，未判定')
+          ? '本段已结束 · 点「导出 CSV」一份表已按段标好模式；要再录请先「清空本段」'
+          : '本段已结束 · 只记录曲线未判定；要再录请先「清空本段」')
       }, () => this.drawChart())
       return
     }
@@ -5150,7 +5300,7 @@ Page({
       verdictClass: m.c, judged: true,
       segList: list, segSummary: a.segSummary, previewHint: '',
       baselineInfo: baseInfo,
-      stepHint: '判定完成 · 曲线已按段染色，点下方条目可跳到那一段；再点任一模式即可录下一遍'
+      stepHint: '判定完成 · 曲线已按段染色，点下方条目可跳到那一段；要再录请先「清空本段」'
     }, () => this.drawChart())
     console.log('[判定]', this.data.modeLabel, a.verdict, a.detail, 'hz=', a.hz,
                 'cycles=', a.cycles.length, 'marks=', a.segList.length)
@@ -5171,6 +5321,10 @@ Page({
   /* 只清本段记录：归零/就绪状态与 R0 都保留，方便连做多关 */
   clearData() {
     this.stopChartLoop()
+    /* ★ v91 清空本段 = 解除结束态、清暂停记账、连冻结的音高轨迹一起彻底清场 */
+    this._pitchStop()
+    this._pauseSkipT = 0; this._pauseLastDevT = null; this._pauseActive = false
+    this._pauseResumePending = false; this._pauseAtWall = 0
     this._frames = []; sgReset()
     this._peak = -Infinity; this._sum = 0; this._count = 0
     this._autoFollow = true; this._analysis = null; this._winT0 = 0
@@ -5178,8 +5332,8 @@ Page({
     this._segId = 0; this._segStartT = 0; this._segLog = []
     this._segStartPending = false; this._tOrigin = 0
     this.setData({
-      recording: false, calibrating: false, frameCount: 0, recSec: '0',
-      freqHz: 0, freqLabel: '', freqModal: false,
+      recording: false, calibrating: false, paused: false, segEnded: false,
+      frameCount: 0, recSec: '0', freqHz: 0, freqLabel: '', freqModal: false,
       peak: '0', average: '0',
       canvasW: Math.max(this._viewW, 320), scrollLeft: 0,
       followHint: '自动跟随最新 · 视窗 ' + (this.data.spanSec || DEFAULT_SPAN) + 's',
@@ -5442,6 +5596,50 @@ Page({
     })
   },
 
+  /* ══════════════════ PITCH_CONTINUOUS_BEGIN (v92) ══════════════════
+     ★ 真因：RecorderManager.start 的 duration 默认 60000ms（最大值 600000ms），
+       到点平台自动 stop 并触发 onStop。v78~v91 的 _recOpts() 没传 duration，
+       且 rec.onStop 是空实现，于是开唱 60 秒后 onFrameRecorded 不再来，
+       P.on 仍为 true、DSP 时钟还在跑，但再也没有新音高点 → 「曲线自己断掉」。
+     ★ 修法两层：
+       1) 音高专用选项显式传 duration: 600000（平台最大，把重启频率降到 10 分钟一次）
+       2) onStop 回调里，只要仍处于音高录制态就自动续录，直到手动暂停/结束/清空。
+          续录不重置 ring / evalN / t0 / carry / 高通状态，音频样本累计时钟连续，
+          pts 时间轴不回退，中间几十毫秒空档由 coalesce 的保持点补上，不写假断点。
+     ★ 全局唯一 RecorderManager 的 onStop 是所有链路共用的：只有
+       P.on && P.recGen === P.gen && !paused && !segEnded 才续录，
+       _pitchStop / _pitchFreeze / _pitchResume 都会 ++P.gen，双重作废。 */
+  _pitchRecOpts() {
+    return Object.assign({}, this._recOpts(), { duration: 600000 })
+  },
+  _onRecStop() {
+    const P = this._pitch
+    if (!P || !P.on) return
+    if (P.recGen !== P.gen || this.data.paused || this.data.segEnded) return
+    const now = Date.now()
+    /* 防抖：start 立刻失败又触发 onStop 会形成死循环，800ms 内二次到点就停掉并提示 */
+    if (P.restartAt && now - P.restartAt < 800) {
+      this._pitchStop()
+      this.setData({ pitchHint: '音高录制连续重启失败，已停止；可再点「开启音高」' })
+      return
+    }
+    P.restartAt = now; P.restarts++
+    const gen = P.gen
+    const tryStart = () => {
+      if (!this._pitch || !P.on || P.gen !== gen || P.recGen !== gen) return false
+      try { this._ensureRecorder().start(this._pitchRecOpts()); return true }
+      catch (e) { return false }
+    }
+    if (tryStart()) return
+    /* 个别机型在 onStop 回调内同步 start 会失败：下一事件循环再试一次，
+       两次都失败才收尾，避免一次偶发异常就把曲线停掉。 */
+    setTimeout(() => {
+      if (!this._pitch || !P.on || P.gen !== gen || P.recGen !== gen) return
+      if (!tryStart()) this._pitchStop()
+    }, 30)
+  },
+  /* PITCH_CONTINUOUS_END (v92) */
+
   _ensureRecorder() {
     const V = this._voice
     if (V.rec) return V.rec
@@ -5455,7 +5653,7 @@ Page({
       if (this._vp.stage === 'rec' || this._vp.stage === 'cal') this._vp.chunks.push(r.frameBuffer)
       else V.chunks.push(r.frameBuffer)
     })
-    rec.onStop(() => {})
+    rec.onStop(() => this._onRecStop())
     rec.onError(e => this._recordAuthFail(e))
     V.rec = rec
     return rec
